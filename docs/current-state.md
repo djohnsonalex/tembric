@@ -20,7 +20,11 @@ Implemented:
 - `apps/runtime` Fastify service
 - `packages/project-spec` for project types, JSON Schema validation, disk loading, and write/save utilities
 - `packages/core` for published-version resolution and prompt template rendering
-- `packages/providers` with an OpenAI Responses API adapter and provider registry
+- `packages/providers` with:
+  - an OpenAI Responses API adapter
+  - a provider registry
+  - a provider/model capability planner
+  - a curated capability registry for OpenAI, Anthropic, Google Gemini, and xAI model families
 - `examples/starter-project` with:
   - `summarize-feedback` text-output prompt
   - `classify-ticket` structured-output prompt
@@ -33,6 +37,7 @@ Runtime behavior currently implemented:
 - resolve published prompt version
 - validate input variables against prompt JSON Schema
 - render `{{variable}}` templates
+- validate provider/model capability constraints before provider execution
 - execute OpenAI-backed prompts through the Responses API
 - validate structured output against prompt `output_schema`
 
@@ -51,12 +56,17 @@ Verified locally in this repo:
 - `pnpm typecheck`
 - `pnpm test`
 
-Verified with a live OpenAI API key on 2026-04-22:
+Previously verified with a live OpenAI API key on 2026-04-22:
 
 - `pnpm runtime:live`
 - `pnpm smoke:starter-project`
 
-The live smoke path completed successfully against the real OpenAI API after updating the OpenAI adapter to avoid sending `temperature` to GPT-5-family models that reject it.
+The live smoke path completed successfully against the real OpenAI API. After tightening runtime planning, the starter project initially regressed because `gpt-5-mini` returned `status: "incomplete"` with `incomplete_details.reason: "max_output_tokens"` under the fixture's smaller token budgets. That path is now re-verified after:
+
+- rejecting unsupported params like `temperature` on GPT-5-family models before provider request time
+- setting an explicit low reasoning-effort default for OpenAI GPT-5-family execution plans
+- including OpenAI `incomplete_details.reason` in provider errors
+- increasing the starter project's GPT-5 token budgets so the smoke fixture leaves room for reasoning tokens
 
 ## Current Tooling And Runtime Conventions
 
@@ -72,23 +82,23 @@ The live smoke path completed successfully against the real OpenAI API after upd
 
 - no UI or `apps/studio` yet
 - no `apps/studio-server` yet
-- only OpenAI is implemented as a real provider
+- only OpenAI is implemented as a real transport adapter
 - runtime loads the prompt project from disk per request
-- provider/model capability handling is still minimal
+- there is no publish/save semantic validation path yet outside runtime execution
 - there is no CLI yet for creating/editing/publishing prompt projects outside library usage
 
 ## Recommended Next Steps
 
 If continuing Phase 1 before starting UI work, the strongest next tasks are:
 
-1. Add better provider/model capability handling.
-   This should validate unsupported params like `temperature` before request time instead of discovering them only through provider errors.
-
-2. Improve runtime execution robustness.
+1. Improve runtime execution robustness.
    Add clearer provider error mapping, optional project caching/reload behavior, and more provider-focused integration coverage.
 
+2. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
+   The capability registry and planner now exist, but only OpenAI can actually execute requests.
+
 3. Add a small CLI or script layer over `project-spec`.
-   The underlying save utilities exist now, but there is not yet a user-facing workflow for create/save/publish outside direct library calls.
+   Reuse the capability planner there so invalid save/publish combinations are caught before runtime.
 
 4. Decide when to start Phase 2.
    Once Phase 1 feels stable enough, begin `apps/studio` with a minimal shell and prompt-management workflow.

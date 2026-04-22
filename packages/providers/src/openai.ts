@@ -23,6 +23,9 @@ interface OpenAIResponseBody {
   model?: string;
   output?: OpenAIResponseOutputItem[];
   status?: string;
+  incomplete_details?: {
+    reason?: string;
+  };
   usage?: OpenAIResponseUsage;
   error?: {
     message?: string;
@@ -35,16 +38,6 @@ export interface OpenAIAdapterOptions {
   fetchImplementation?: typeof fetch;
 }
 
-function supportsTemperature(model: string): boolean {
-  const normalizedModel = model.toLowerCase();
-
-  if (normalizedModel.startsWith("gpt-5") || normalizedModel.startsWith("gpt-5.1")) {
-    return false;
-  }
-
-  return true;
-}
-
 function normalizeUsage(usage: OpenAIResponseUsage | undefined): PromptUsage {
   return {
     inputTokens: usage?.input_tokens ?? 0,
@@ -55,7 +48,12 @@ function normalizeUsage(usage: OpenAIResponseUsage | undefined): PromptUsage {
 
 function extractOutputText(response: OpenAIResponseBody): string {
   if (response.status && response.status !== "completed") {
-    throw new ProviderResponseFormatError(`OpenAI response did not complete successfully. Status: ${response.status}.`);
+    const reason = response.incomplete_details?.reason
+      ? ` Incomplete reason: ${response.incomplete_details.reason}.`
+      : "";
+    throw new ProviderResponseFormatError(
+      `OpenAI response did not complete successfully. Status: ${response.status}.${reason}`
+    );
   }
 
   const chunks: string[] = [];
@@ -114,7 +112,7 @@ export class OpenAIAdapter implements ProviderAdapter {
       ]
     };
 
-    if (typeof input.temperature === "number" && supportsTemperature(input.model)) {
+    if (typeof input.temperature === "number") {
       requestBody.temperature = input.temperature;
     }
 
@@ -122,21 +120,37 @@ export class OpenAIAdapter implements ProviderAdapter {
       requestBody.max_output_tokens = input.maxTokens;
     }
 
-    if (input.outputSchema) {
-      requestBody.text = {
-        format: {
-          type: "json_schema",
-          name: `${input.promptSlug.replace(/[^a-zA-Z0-9_-]/g, "_")}_output`,
-          schema: input.outputSchema,
-          strict: true
-        }
+    if (input.reasoningEffort) {
+      requestBody.reasoning = {
+        effort: input.reasoningEffort
       };
-    } else {
-      requestBody.text = {
-        format: {
-          type: "text"
-        }
-      };
+    }
+
+    switch (input.responseFormat.type) {
+      case "text":
+        requestBody.text = {
+          format: {
+            type: "text"
+          }
+        };
+        break;
+      case "json_schema":
+        requestBody.text = {
+          format: {
+            type: "json_schema",
+            name: `${input.promptSlug.replace(/[^a-zA-Z0-9_-]/g, "_")}_output`,
+            schema: input.responseFormat.schema,
+            strict: true
+          }
+        };
+        break;
+      case "best_effort_json":
+        requestBody.text = {
+          format: {
+            type: "json_object"
+          }
+        };
+        break;
     }
 
     const response = await this.fetchImplementation(`${this.baseUrl}/responses`, {
@@ -157,14 +171,14 @@ export class OpenAIAdapter implements ProviderAdapter {
     }
 
     const outputText = extractOutputText(responseBody);
-    const output = input.outputSchema
+    const output = input.responseFormat.type === "text"
       ? {
-          kind: "json" as const,
-          json: this.parseStructuredOutput(outputText)
-        }
-      : {
           kind: "text" as const,
           text: outputText
+        }
+      : {
+          kind: "json" as const,
+          json: this.parseStructuredOutput(outputText)
         };
 
     return {

@@ -1,37 +1,24 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { afterAll, describe, expect, it } from "vitest";
 
 import { createProviderRegistry, type ProviderAdapter } from "@tembric/providers";
 import { createApp } from "../src/app.js";
 
-describe("runtime app", () => {
-  const fakeProvider: ProviderAdapter = {
-    provider: "openai",
-    async execute(input) {
-      if (input.outputSchema) {
-        return {
-          output: {
-            kind: "json",
-            json: {
-              category: "billing",
-              priority: "high"
-            }
-          },
-          provider: "openai",
-          model: input.model,
-          usage: {
-            inputTokens: 120,
-            outputTokens: 24,
-            totalTokens: 144
-          },
-          raw: null
-        };
-      }
-
+const fakeProvider: ProviderAdapter = {
+  provider: "openai",
+  async execute(input) {
+    if (input.responseFormat.type !== "text") {
       return {
         output: {
-          kind: "text",
-          text: "Users are confused by the onboarding flow."
+          kind: "json",
+          json: {
+            category: "billing",
+            priority: "high"
+          }
         },
         provider: "openai",
         model: input.model,
@@ -43,17 +30,120 @@ describe("runtime app", () => {
         raw: null
       };
     }
+
+    return {
+      output: {
+        kind: "text",
+        text: "Users are confused by the onboarding flow."
+      },
+      provider: "openai",
+      model: input.model,
+      usage: {
+        inputTokens: 120,
+        outputTokens: 24,
+        totalTokens: 144
+      },
+      raw: null
+    };
+  }
+};
+
+const starterProjectRoot = fileURLToPath(new URL("../../../examples/starter-project", import.meta.url));
+const app = createApp({
+  projectRoot: starterProjectRoot,
+  providerRegistry: createProviderRegistry([fakeProvider])
+});
+
+interface TempProjectOptions {
+  provider?: string;
+  slug?: string;
+  name?: string;
+  model: string;
+  temperature?: number;
+  outputSchema?: Record<string, unknown> | null;
+}
+
+async function createTempProject(options: TempProjectOptions): Promise<{ root: string; slug: string; variableName: string }> {
+  const root = await mkdtemp(path.join(tmpdir(), "tembric-runtime-test-"));
+  const slug = options.slug ?? "temp-prompt";
+  const variableName = options.outputSchema ? "ticket_text" : "feedback_text";
+  const projectConfig = {
+    project_name: "Temp Project",
+    project_id: "temp-project",
+    format_version: 1
+  };
+  const promptVersion: Record<string, unknown> = {
+    id: `${slug}@v1`,
+    slug,
+    version: 1,
+    name: options.name ?? "Temp Prompt",
+    system_prompt: "You are a helpful assistant.",
+    user_template: `Handle this input:\n\n{{${variableName}}}`,
+    variables_schema: {
+      type: "object",
+      properties: {
+        [variableName]: {
+          type: "string"
+        }
+      },
+      required: [variableName]
+    },
+    model_config: {
+      target: {
+        kind: "direct",
+        provider: options.provider ?? "openai"
+      },
+      model: options.model,
+      max_tokens: 200
+    },
+    output_schema: options.outputSchema ?? null
   };
 
-  const app = createApp({
-    projectRoot: fileURLToPath(new URL("../../../examples/starter-project", import.meta.url)),
-    providerRegistry: createProviderRegistry([fakeProvider])
-  });
+  if (typeof options.temperature === "number") {
+    (promptVersion.model_config as Record<string, unknown>).temperature = options.temperature;
+  }
 
-  afterAll(async () => {
-    await app.close();
-  });
+  const promptDir = path.join(root, "prompts", slug);
+  const versionDir = path.join(promptDir, "versions");
 
+  await mkdir(versionDir, { recursive: true });
+  await writeFile(path.join(root, "tembric.config.json"), JSON.stringify(projectConfig, null, 2));
+  await writeFile(path.join(versionDir, "v1.json"), JSON.stringify(promptVersion, null, 2));
+  await writeFile(
+    path.join(promptDir, "release.json"),
+    JSON.stringify(
+      {
+        slug,
+        published_version: 1
+      },
+      null,
+      2
+    )
+  );
+
+  return {
+    root,
+    slug,
+    variableName
+  };
+}
+
+function createTrackingProvider(callState: { count: number }): ProviderAdapter {
+  return {
+    provider: "openai",
+    async execute(input) {
+      callState.count += 1;
+
+      return fakeProvider.execute(input);
+    }
+  };
+}
+
+afterAll(async () => {
+  await app.close();
+});
+
+describe("runtime app", () => {
   it("responds to GET /health", async () => {
     const response = await app.inject({
       method: "GET",
@@ -156,5 +246,124 @@ describe("runtime app", () => {
         message: 'Prompt "missing-prompt" was not found in project "starter-project".'
       }
     });
+  });
+
+  it("rejects unsupported model parameters before provider execution", async () => {
+    const tempProject = await createTempProject({
+      slug: "gpt5-with-temperature",
+      model: "gpt-5-mini",
+      temperature: 0.4
+    });
+    const providerCalls = { count: 0 };
+    const tempApp = createApp({
+      projectRoot: tempProject.root,
+      providerRegistry: createProviderRegistry([createTrackingProvider(providerCalls)])
+    });
+
+    try {
+      const response = await tempApp.inject({
+        method: "POST",
+        url: `/v1/prompts/${tempProject.slug}/run`,
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: {
+          code: "UNSUPPORTED_MODEL_PARAMETER",
+          message: 'Provider "openai" model "gpt-5-mini" does not support "temperature".'
+        }
+      });
+      expect(providerCalls.count).toBe(0);
+    } finally {
+      await tempApp.close();
+      await rm(tempProject.root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects unknown models before provider execution", async () => {
+    const tempProject = await createTempProject({
+      slug: "unknown-model",
+      model: "gpt-custom-preview"
+    });
+    const providerCalls = { count: 0 };
+    const tempApp = createApp({
+      projectRoot: tempProject.root,
+      providerRegistry: createProviderRegistry([createTrackingProvider(providerCalls)])
+    });
+
+    try {
+      const response = await tempApp.inject({
+        method: "POST",
+        url: `/v1/prompts/${tempProject.slug}/run`,
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: {
+          code: "UNKNOWN_MODEL",
+          message: 'Provider "openai" model "gpt-custom-preview" is not in Tembric\'s capability registry.'
+        }
+      });
+      expect(providerCalls.count).toBe(0);
+    } finally {
+      await tempApp.close();
+      await rm(tempProject.root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects published structured-output prompts when a known model lacks native structured output", async () => {
+    const tempProject = await createTempProject({
+      provider: "anthropic",
+      slug: "structured-output-unsupported",
+      model: "claude-3.5-sonnet",
+      outputSchema: {
+        type: "object",
+        properties: {
+          category: {
+            type: "string"
+          }
+        },
+        required: ["category"],
+        additionalProperties: false
+      }
+    });
+    const tempApp = createApp({
+      projectRoot: tempProject.root,
+      providerRegistry: createProviderRegistry([fakeProvider])
+    });
+
+    try {
+      const response = await tempApp.inject({
+        method: "POST",
+        url: `/v1/prompts/${tempProject.slug}/run`,
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Customer says they were billed twice and needs a refund."
+          }
+        }
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: {
+          code: "STRUCTURED_OUTPUT_NOT_SUPPORTED",
+          message:
+            'Provider "anthropic" model "claude-3.5-sonnet" does not support native structured output required for published prompts.'
+        }
+      });
+    } finally {
+      await tempApp.close();
+      await rm(tempProject.root, { recursive: true, force: true });
+    }
   });
 });

@@ -10,7 +10,7 @@ import {
   ProviderConfigurationError,
   ProviderRequestError,
   ProviderResponseFormatError,
-  type ExecutePromptInput
+  resolveExecutionPlan
 } from "@tembric/providers";
 import type { FastifyInstance } from "fastify";
 
@@ -99,6 +99,10 @@ function normalizeStructuredOutput(executionOutput: { kind: "text"; text: string
   }
 }
 
+function capabilityIssueToRuntimeError(issue: { code: string; message: string }): RuntimeRouteError {
+  return new RuntimeRouteError(issue.code, issue.message, 400);
+}
+
 export function registerRunPublishedPromptRoute(app: FastifyInstance, options: RuntimeOptions): void {
   app.post<{ Params: RunPromptParams; Body: RunPromptBody }>(
     "/v1/prompts/:slug/run",
@@ -116,36 +120,47 @@ export function registerRunPublishedPromptRoute(app: FastifyInstance, options: R
         const variables = ensureValidVariables(resolvedPrompt.version.variables_schema, request.body.variables);
         const renderedSystemPrompt = renderTemplate(resolvedPrompt.version.system_prompt, variables);
         const renderedUserPrompt = renderTemplate(resolvedPrompt.version.user_template, variables);
-        const provider = options.providerRegistry.get(resolvedPrompt.version.model_config.target.provider);
-
-        if (!provider) {
-          throw new RuntimeRouteError(
-            "PROVIDER_NOT_SUPPORTED",
-            `Provider "${resolvedPrompt.version.model_config.target.provider}" is not available in this runtime.`,
-            501
-          );
-        }
-
-        const executionInput: ExecutePromptInput = {
+        const providerName = resolvedPrompt.version.model_config.target.provider;
+        const planningInput = {
+          intent: "published",
+          provider: providerName,
           promptSlug: resolvedPrompt.version.slug,
           systemPrompt: renderedSystemPrompt,
           userPrompt: renderedUserPrompt,
           model: resolvedPrompt.version.model_config.model
-        };
+        } as const;
+        const planning = resolveExecutionPlan({
+          ...planningInput,
+          ...(typeof resolvedPrompt.version.model_config.temperature === "number"
+            ? { temperature: resolvedPrompt.version.model_config.temperature }
+            : {}),
+          ...(typeof resolvedPrompt.version.model_config.max_tokens === "number"
+            ? { maxTokens: resolvedPrompt.version.model_config.max_tokens }
+            : {}),
+          ...(resolvedPrompt.version.output_schema
+            ? { outputSchema: resolvedPrompt.version.output_schema }
+            : {})
+        });
 
-        if (typeof resolvedPrompt.version.model_config.temperature === "number") {
-          executionInput.temperature = resolvedPrompt.version.model_config.temperature;
+        if (!planning.ok) {
+          throw capabilityIssueToRuntimeError(
+            planning.issues[0] ?? {
+              code: "PROMPT_CONFIGURATION_ERROR",
+              message: "Prompt configuration is invalid for the selected provider/model."
+            }
+          );
         }
 
-        if (typeof resolvedPrompt.version.model_config.max_tokens === "number") {
-          executionInput.maxTokens = resolvedPrompt.version.model_config.max_tokens;
-        }
+        const provider = options.providerRegistry.get(providerName);
 
-        if (resolvedPrompt.version.output_schema) {
-          executionInput.outputSchema = resolvedPrompt.version.output_schema;
+        if (!provider) {
+          throw new RuntimeRouteError(
+            "PROVIDER_NOT_SUPPORTED",
+            `Provider "${providerName}" is not available in this runtime.`,
+            501
+          );
         }
-
-        const execution = await provider.execute(executionInput);
+        const execution = await provider.execute(planning.plan.request);
 
         const normalizedOutput = resolvedPrompt.version.output_schema
           ? {
