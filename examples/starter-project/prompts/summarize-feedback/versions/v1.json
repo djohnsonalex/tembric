@@ -1,0 +1,27 @@
+{
+  "id": "summarize-feedback@v1",
+  "slug": "summarize-feedback",
+  "version": 1,
+  "name": "Summarize feedback",
+  "system_prompt": "You are a concise product analyst.",
+  "user_template": "Summarize the following user feedback:\\n\\n{{feedback_text}}",
+  "variables_schema": {
+    "type": "object",
+    "properties": {
+      "feedback_text": {
+        "type": "string"
+      }
+    },
+    "required": ["feedback_text"]
+  },
+  "model_config": {
+    "target": {
+      "kind": "direct",
+      "provider": "openai"
+    },
+    "model": "gpt-5-mini",
+    "temperature": 0.4,
+    "max_tokens": 400
+  },
+  "output_schema": null
+}

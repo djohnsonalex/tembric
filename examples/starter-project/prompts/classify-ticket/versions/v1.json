@@ -1,0 +1,41 @@
+{
+  "id": "classify-ticket@v1",
+  "slug": "classify-ticket",
+  "version": 1,
+  "name": "Classify ticket",
+  "system_prompt": "You are an operations analyst who classifies support tickets.",
+  "user_template": "Classify the following ticket:\\n\\n{{ticket_text}}",
+  "variables_schema": {
+    "type": "object",
+    "properties": {
+      "ticket_text": {
+        "type": "string"
+      }
+    },
+    "required": ["ticket_text"]
+  },
+  "model_config": {
+    "target": {
+      "kind": "direct",
+      "provider": "openai"
+    },
+    "model": "gpt-5-mini",
+    "temperature": 0.1,
+    "max_tokens": 200
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "category": {
+        "type": "string",
+        "enum": ["billing", "bug", "general"]
+      },
+      "priority": {
+        "type": "string",
+        "enum": ["low", "medium", "high"]
+      }
+    },
+    "required": ["category", "priority"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,187 @@
+import { ProviderConfigurationError, ProviderRequestError, ProviderResponseFormatError } from "./errors.js";
+import type { ExecutePromptInput, ExecutePromptResult, ProviderAdapter, PromptUsage } from "./types.js";
+
+interface OpenAIResponseUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+}
+
+interface OpenAIResponseContent {
+  type?: string;
+  text?: string;
+  refusal?: string;
+}
+
+interface OpenAIResponseOutputItem {
+  type?: string;
+  role?: string;
+  content?: OpenAIResponseContent[];
+}
+
+interface OpenAIResponseBody {
+  model?: string;
+  output?: OpenAIResponseOutputItem[];
+  status?: string;
+  usage?: OpenAIResponseUsage;
+  error?: {
+    message?: string;
+  };
+}
+
+export interface OpenAIAdapterOptions {
+  apiKey?: string;
+  baseUrl?: string;
+  fetchImplementation?: typeof fetch;
+}
+
+function supportsTemperature(model: string): boolean {
+  const normalizedModel = model.toLowerCase();
+
+  if (normalizedModel.startsWith("gpt-5") || normalizedModel.startsWith("gpt-5.1")) {
+    return false;
+  }
+
+  return true;
+}
+
+function normalizeUsage(usage: OpenAIResponseUsage | undefined): PromptUsage {
+  return {
+    inputTokens: usage?.input_tokens ?? 0,
+    outputTokens: usage?.output_tokens ?? 0,
+    totalTokens: usage?.total_tokens ?? 0
+  };
+}
+
+function extractOutputText(response: OpenAIResponseBody): string {
+  if (response.status && response.status !== "completed") {
+    throw new ProviderResponseFormatError(`OpenAI response did not complete successfully. Status: ${response.status}.`);
+  }
+
+  const chunks: string[] = [];
+
+  for (const outputItem of response.output ?? []) {
+    if (outputItem.type !== "message" || outputItem.role !== "assistant") {
+      continue;
+    }
+
+    for (const contentItem of outputItem.content ?? []) {
+      if (contentItem.type === "refusal" && typeof contentItem.refusal === "string") {
+        throw new ProviderResponseFormatError(`OpenAI returned a refusal: ${contentItem.refusal}`);
+      }
+
+      if (contentItem.type === "output_text" && typeof contentItem.text === "string") {
+        chunks.push(contentItem.text);
+      }
+    }
+  }
+
+  if (chunks.length === 0) {
+    throw new ProviderResponseFormatError("OpenAI response did not contain any assistant text output.");
+  }
+
+  return chunks.join("");
+}
+
+export class OpenAIAdapter implements ProviderAdapter {
+  readonly provider = "openai";
+  private readonly apiKey: string | undefined;
+  private readonly baseUrl: string;
+  private readonly fetchImplementation: typeof fetch;
+
+  constructor(options: OpenAIAdapterOptions = {}) {
+    this.apiKey = options.apiKey ?? process.env.OPENAI_API_KEY;
+    this.baseUrl = options.baseUrl ?? "https://api.openai.com/v1";
+    this.fetchImplementation = options.fetchImplementation ?? fetch;
+  }
+
+  async execute(input: ExecutePromptInput): Promise<ExecutePromptResult> {
+    if (!this.apiKey) {
+      throw new ProviderConfigurationError("OPENAI_API_KEY is required to execute OpenAI-backed prompts.");
+    }
+
+    const requestBody: Record<string, unknown> = {
+      model: input.model,
+      input: [
+        {
+          role: "developer",
+          content: input.systemPrompt
+        },
+        {
+          role: "user",
+          content: input.userPrompt
+        }
+      ]
+    };
+
+    if (typeof input.temperature === "number" && supportsTemperature(input.model)) {
+      requestBody.temperature = input.temperature;
+    }
+
+    if (typeof input.maxTokens === "number") {
+      requestBody.max_output_tokens = input.maxTokens;
+    }
+
+    if (input.outputSchema) {
+      requestBody.text = {
+        format: {
+          type: "json_schema",
+          name: `${input.promptSlug.replace(/[^a-zA-Z0-9_-]/g, "_")}_output`,
+          schema: input.outputSchema,
+          strict: true
+        }
+      };
+    } else {
+      requestBody.text = {
+        format: {
+          type: "text"
+        }
+      };
+    }
+
+    const response = await this.fetchImplementation(`${this.baseUrl}/responses`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(requestBody)
+    });
+
+    const responseBody = (await response.json()) as OpenAIResponseBody;
+
+    if (!response.ok) {
+      const message =
+        responseBody.error?.message ?? `OpenAI request failed with status ${response.status}.`;
+      throw new ProviderRequestError(message);
+    }
+
+    const outputText = extractOutputText(responseBody);
+    const output = input.outputSchema
+      ? {
+          kind: "json" as const,
+          json: this.parseStructuredOutput(outputText)
+        }
+      : {
+          kind: "text" as const,
+          text: outputText
+        };
+
+    return {
+      output,
+      provider: this.provider,
+      model: responseBody.model ?? input.model,
+      usage: normalizeUsage(responseBody.usage),
+      raw: responseBody
+    };
+  }
+
+  private parseStructuredOutput(outputText: string): unknown {
+    try {
+      return JSON.parse(outputText) as unknown;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown JSON parse error.";
+      throw new ProviderResponseFormatError(`OpenAI returned invalid JSON output: ${message}`);
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@tembric/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node --env-file-if-exists=../../.env dist/index.js",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tembric/core": "workspace:*",
+    "@tembric/project-spec": "workspace:*",
+    "@tembric/providers": "workspace:*",
+    "fastify": "^5.6.0"
+  }
+}
