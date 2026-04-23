@@ -1,9 +1,15 @@
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 
 import type { PromptRelease } from "./release.js";
+import type { PromptDraft } from "./prompt-draft.js";
 import type { PromptVersion } from "./prompt-version.js";
 import type { TembricProjectConfig } from "./config.js";
-import { promptReleaseSchema, promptVersionSchema, tembricProjectConfigSchema } from "./schemas.js";
+import {
+  promptDraftSchema,
+  promptReleaseSchema,
+  promptVersionSchema,
+  tembricProjectConfigSchema
+} from "./schemas.js";
 
 const ajv = new Ajv({
   allErrors: true,
@@ -13,6 +19,7 @@ const ajv = new Ajv({
 const validateProjectConfig = ajv.compile<TembricProjectConfig>(tembricProjectConfigSchema);
 const validatePromptRelease = ajv.compile<PromptRelease>(promptReleaseSchema);
 const validatePromptVersion = ajv.compile<PromptVersion>(promptVersionSchema);
+const validatePromptDraftFile = ajv.compile<PromptDraft>(promptDraftSchema);
 
 export interface ValidationSuccess<T> {
   ok: true;
@@ -64,6 +71,10 @@ export function validatePromptReleaseFile(value: unknown): ValidationResult<Prom
 
 export function validatePromptVersionFile(value: unknown): ValidationResult<PromptVersion> {
   return validateWithSchema(validatePromptVersion, value);
+}
+
+export function validatePromptDraft(value: unknown): ValidationResult<PromptDraft> {
+  return validateWithSchema(validatePromptDraftFile, value);
 }
 
 export function validateDataAgainstSchema<T = unknown>(

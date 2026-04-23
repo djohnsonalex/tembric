@@ -1,0 +1,1082 @@
+import { useEffect, useMemo, useState } from "react";
+
+import {
+  createProject,
+  getProject,
+  getPrompt,
+  getRuntimeStatus,
+  getStatus,
+  openProject,
+  publishPromptVersion,
+  runPlayground,
+  savePromptVersion
+} from "../api";
+import type {
+  PlaygroundResult,
+  PromptDetail,
+  PromptDraft,
+  PromptSummary,
+  PromptVersion,
+  ProjectView,
+  ProviderName,
+  RuntimeStatus
+} from "../types";
+
+type View = "home" | "project" | "editor" | "playground" | "versions" | "runtime" | "settings";
+type ModelConfigPatch = Omit<Partial<PromptDraft["model_config"]>, "temperature" | "max_tokens"> & {
+  temperature?: number | undefined;
+  max_tokens?: number | undefined;
+};
+
+const defaultVariablesSchema = {
+  type: "object",
+  properties: {
+    input_text: {
+      type: "string"
+    }
+  },
+  required: ["input_text"]
+};
+
+const defaultDraft: PromptDraft = {
+  slug: "new-prompt",
+  name: "New prompt",
+  system_prompt: "You are a helpful assistant.",
+  user_template: "Handle this input:\n\n{{input_text}}",
+  variables_schema: defaultVariablesSchema,
+  model_config: {
+    target: {
+      kind: "direct",
+      provider: "openai"
+    },
+    model: "gpt-5-mini",
+    max_tokens: 1000
+  },
+  output_schema: null
+};
+
+const providerModelSuggestions: Record<ProviderName, string[]> = {
+  openai: ["gpt-5-mini", "gpt-5", "gpt-4.1-mini"],
+  anthropic: ["claude-sonnet-4", "claude-haiku-4.5"],
+  google: ["gemini-2.5-flash", "gemini-2.5-pro"],
+  xai: ["grok-4"]
+};
+
+function cloneDraft(draft: PromptDraft): PromptDraft {
+  return structuredClone(draft);
+}
+
+function draftFromVersion(version: PromptVersion): PromptDraft {
+  return {
+    slug: version.slug,
+    name: version.name,
+    system_prompt: version.system_prompt,
+    user_template: version.user_template,
+    variables_schema: version.variables_schema,
+    model_config: version.model_config,
+    output_schema: version.output_schema
+  };
+}
+
+function formatJson(value: unknown): string {
+  return JSON.stringify(value, null, 2);
+}
+
+function parseJsonObject(label: string, value: string): Record<string, unknown> {
+  const parsed = JSON.parse(value) as unknown;
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`${label} must be a JSON object.`);
+  }
+
+  return parsed as Record<string, unknown>;
+}
+
+function getPublishedVersion(prompt: PromptDetail | null): PromptVersion | undefined {
+  return prompt?.versions.find((version) => version.version === prompt.published_version);
+}
+
+function getLatestVersion(prompt: PromptDetail | null): PromptVersion | undefined {
+  return prompt?.versions[0];
+}
+
+function getSchemaProperties(schema: Record<string, unknown>): string[] {
+  const properties = schema.properties;
+
+  if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
+    return [];
+  }
+
+  return Object.keys(properties);
+}
+
+function buildVariablesFromSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(getSchemaProperties(schema).map((property) => [property, ""]));
+}
+
+function getEndpoint(runtimeUrl: string | undefined, slug: string | undefined): string {
+  if (!runtimeUrl || !slug) {
+    return "Open a project and select a prompt to see the endpoint.";
+  }
+
+  return `${runtimeUrl.replace(/\/$/, "")}/v1/prompts/${slug}/run`;
+}
+
+function isGpt5TemperatureUnsupported(draft: PromptDraft): boolean {
+  return draft.model_config.target.provider === "openai"
+    && draft.model_config.model.trim().toLowerCase().startsWith("gpt-5");
+}
+
+function applyModelConfigPatch(
+  current: PromptDraft["model_config"],
+  patch: ModelConfigPatch
+): PromptDraft["model_config"] {
+  const next = {
+    ...current
+  };
+
+  if (patch.target) {
+    next.target = patch.target;
+  }
+
+  if (typeof patch.model === "string") {
+    next.model = patch.model;
+  }
+
+  if ("temperature" in patch) {
+    if (typeof patch.temperature === "number") {
+      next.temperature = patch.temperature;
+    } else {
+      delete next.temperature;
+    }
+  }
+
+  if ("max_tokens" in patch) {
+    if (typeof patch.max_tokens === "number") {
+      next.max_tokens = patch.max_tokens;
+    } else {
+      delete next.max_tokens;
+    }
+  }
+
+  return next;
+}
+
+function Badge({ tone = "neutral", children }: { tone?: "neutral" | "success" | "warning" | "danger"; children: React.ReactNode }) {
+  return <span className={`badge badge-${tone}`}>{children}</span>;
+}
+
+function Button({
+  variant = "secondary",
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
+  return <button {...props} className={`button button-${variant} ${props.className ?? ""}`} />;
+}
+
+export function App() {
+  const [view, setView] = useState<View>("home");
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof getStatus>> | null>(null);
+  const [project, setProject] = useState<ProjectView | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState<PromptDetail | null>(null);
+  const [draft, setDraft] = useState<PromptDraft>(cloneDraft(defaultDraft));
+  const [schemaText, setSchemaText] = useState(formatJson(defaultVariablesSchema));
+  const [outputSchemaText, setOutputSchemaText] = useState("");
+  const [playgroundVariables, setPlaygroundVariables] = useState<Record<string, unknown>>({});
+  const [playgroundVariablesText, setPlaygroundVariablesText] = useState("{}");
+  const [playgroundResult, setPlaygroundResult] = useState<PlaygroundResult | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+
+  useEffect(() => {
+    void refreshInitialState();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSlug || selectedSlug === "__new__") {
+      setPrompt(null);
+      return;
+    }
+
+    void loadPrompt(selectedSlug);
+  }, [selectedSlug]);
+
+  useEffect(() => {
+    const nextVariables = buildVariablesFromSchema(draft.variables_schema);
+    setPlaygroundVariables(nextVariables);
+    setPlaygroundVariablesText(formatJson(nextVariables));
+  }, [draft.variables_schema]);
+
+  const selectedPromptSummary = useMemo(
+    () => project?.prompts.find((summary) => summary.slug === selectedSlug),
+    [project, selectedSlug]
+  );
+  const endpoint = getEndpoint(runtimeStatus?.runtime_url ?? status?.runtime_url, draft.slug);
+  const hasUnsupportedTemperature = isGpt5TemperatureUnsupported(draft)
+    && typeof draft.model_config.temperature === "number";
+
+  async function runAction<T>(action: () => Promise<T>, successMessage?: string): Promise<T | undefined> {
+    setIsBusy(true);
+    setError(null);
+    setMessage(null);
+
+    try {
+      const result = await action();
+
+      if (successMessage) {
+        setMessage(successMessage);
+      }
+
+      return result;
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : "Unknown error.");
+      return undefined;
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function refreshInitialState() {
+    const nextStatus = await runAction(() => getStatus());
+
+    if (!nextStatus) {
+      return;
+    }
+
+    setStatus(nextStatus);
+
+    if (nextStatus.current_project_root) {
+      const nextProject = await runAction(() => getProject());
+
+      if (nextProject) {
+        setProject(nextProject);
+        setSelectedSlug(nextProject.prompts[0]?.slug ?? null);
+        setView(nextProject.prompts.length > 0 ? "editor" : "project");
+      }
+    }
+
+    await refreshRuntimeStatus();
+  }
+
+  async function refreshProject() {
+    const nextProject = await runAction(() => getProject());
+
+    if (nextProject) {
+      setProject(nextProject);
+    }
+  }
+
+  async function refreshRuntimeStatus() {
+    const nextRuntimeStatus = await runAction(() => getRuntimeStatus());
+
+    if (nextRuntimeStatus) {
+      setRuntimeStatus(nextRuntimeStatus);
+    }
+  }
+
+  async function loadPrompt(slug: string) {
+    const nextPrompt = await runAction(() => getPrompt(slug));
+
+    if (!nextPrompt) {
+      return;
+    }
+
+    setPrompt(nextPrompt);
+    seedDraftFromVersion(getPublishedVersion(nextPrompt) ?? getLatestVersion(nextPrompt));
+  }
+
+  function seedDraftFromVersion(version: PromptVersion | undefined) {
+    const nextDraft = version ? draftFromVersion(version) : cloneDraft(defaultDraft);
+
+    setDraft(nextDraft);
+    setSchemaText(formatJson(nextDraft.variables_schema));
+    setOutputSchemaText(nextDraft.output_schema ? formatJson(nextDraft.output_schema) : "");
+    setPlaygroundResult(null);
+  }
+
+  async function handleOpenProject(projectRoot: string) {
+    const nextProject = await runAction(() => openProject(projectRoot), "Project opened");
+
+    if (nextProject) {
+      setProject(nextProject);
+      setSelectedSlug(nextProject.prompts[0]?.slug ?? null);
+      setView(nextProject.prompts.length > 0 ? "editor" : "project");
+      await refreshRuntimeStatus();
+    }
+  }
+
+  async function handleCreateProject(input: { projectRoot: string; projectName: string; projectId: string }) {
+    const nextProject = await runAction(() => createProject(input), "Project created");
+
+    if (nextProject) {
+      setProject(nextProject);
+      setSelectedSlug(null);
+      setView("project");
+      await refreshRuntimeStatus();
+    }
+  }
+
+  function startNewPrompt() {
+    const nextDraft = cloneDraft(defaultDraft);
+    setSelectedSlug("__new__");
+    setPrompt(null);
+    setDraft(nextDraft);
+    setSchemaText(formatJson(nextDraft.variables_schema));
+    setOutputSchemaText("");
+    setPlaygroundResult(null);
+    setView("editor");
+  }
+
+  function buildDraftForSubmit(): PromptDraft {
+    const variablesSchema = parseJsonObject("Variables schema", schemaText);
+    const outputSchema = outputSchemaText.trim()
+      ? parseJsonObject("Output schema", outputSchemaText)
+      : null;
+    const modelConfig = { ...draft.model_config };
+
+    if (isGpt5TemperatureUnsupported(draft) || typeof modelConfig.temperature === "undefined") {
+      delete modelConfig.temperature;
+    }
+
+    if (typeof modelConfig.max_tokens === "undefined") {
+      delete modelConfig.max_tokens;
+    }
+
+    return {
+      ...draft,
+      slug: draft.slug.trim(),
+      name: draft.name.trim(),
+      variables_schema: variablesSchema,
+      model_config: modelConfig,
+      output_schema: outputSchema
+    };
+  }
+
+  async function handleSaveVersion(publish: boolean) {
+    const nextDraft = buildDraftForSubmit();
+    const nextPrompt = await runAction(
+      () => savePromptVersion(nextDraft.slug, nextDraft, publish),
+      publish ? "Saved and published new version" : "Saved new version"
+    );
+
+    if (nextPrompt) {
+      setPrompt(nextPrompt);
+      setSelectedSlug(nextPrompt.slug);
+      setDraft(nextDraft);
+      await refreshProject();
+    }
+  }
+
+  async function handlePublish(version: number) {
+    if (!prompt) {
+      return;
+    }
+
+    const nextPrompt = await runAction(
+      () => publishPromptVersion(prompt.slug, version),
+      `Published ${prompt.slug}@v${version}`
+    );
+
+    if (nextPrompt) {
+      setPrompt(nextPrompt);
+      await refreshProject();
+    }
+  }
+
+  async function handleRunPlayground() {
+    const nextDraft = buildDraftForSubmit();
+    const variables = parseJsonObject("Variables", playgroundVariablesText);
+    const result = await runAction(() => runPlayground(nextDraft, variables), "Playground run completed");
+
+    if (result) {
+      setPlaygroundResult(result);
+    }
+  }
+
+  function updateModelConfig(patch: ModelConfigPatch) {
+    setDraft((current) => ({
+      ...current,
+      model_config: applyModelConfigPatch(current.model_config, patch)
+    }));
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">T</span>
+          <div>
+            <strong>Tembric</strong>
+            <span>Local prompt studio</span>
+          </div>
+        </div>
+        <nav className="nav-group">
+          <button className={view === "home" ? "nav-item active" : "nav-item"} onClick={() => setView("home")}>Project home</button>
+          <button className={view === "project" ? "nav-item active" : "nav-item"} onClick={() => setView("project")}>Workspace</button>
+          <button className={view === "runtime" ? "nav-item active" : "nav-item"} onClick={() => { setView("runtime"); void refreshRuntimeStatus(); }}>Runtime</button>
+          <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => { setView("settings"); void refreshRuntimeStatus(); }}>Settings</button>
+        </nav>
+        <div className="sidebar-section">
+          <div className="section-row">
+            <span className="section-title">Prompts</span>
+            <button className="icon-button" onClick={startNewPrompt}>+</button>
+          </div>
+          {project?.prompts.length ? (
+            project.prompts.map((summary) => (
+              <button
+                key={summary.slug}
+                className={summary.slug === selectedSlug ? "prompt-row active" : "prompt-row"}
+                onClick={() => {
+                  setSelectedSlug(summary.slug);
+                  setView("editor");
+                }}
+              >
+                <span>{summary.name}</span>
+                <small>{summary.slug}</small>
+              </button>
+            ))
+          ) : (
+            <p className="muted small">No prompts yet.</p>
+          )}
+        </div>
+      </aside>
+
+      <main className="workspace">
+        <StatusStrip message={message} error={error} busy={isBusy} />
+        {view === "home" && (
+          <HomeView
+            status={status}
+            onOpenProject={handleOpenProject}
+            onCreateProject={handleCreateProject}
+          />
+        )}
+        {view === "project" && (
+          <ProjectViewScreen
+            project={project}
+            runtimeStatus={runtimeStatus}
+            onNewPrompt={startNewPrompt}
+            onSelectPrompt={(summary) => {
+              setSelectedSlug(summary.slug);
+              setView("editor");
+            }}
+          />
+        )}
+        {view === "editor" && (
+          <EditorView
+            draft={draft}
+            prompt={prompt}
+            selectedPromptSummary={selectedPromptSummary}
+            schemaText={schemaText}
+            outputSchemaText={outputSchemaText}
+            hasUnsupportedTemperature={hasUnsupportedTemperature}
+            onDraftChange={setDraft}
+            onSchemaTextChange={setSchemaText}
+            onOutputSchemaTextChange={setOutputSchemaText}
+            onModelConfigChange={updateModelConfig}
+            onSave={() => void handleSaveVersion(false)}
+            onSaveAndPublish={() => void handleSaveVersion(true)}
+            onRun={() => setView("playground")}
+            onLoadVersion={seedDraftFromVersion}
+          />
+        )}
+        {view === "playground" && (
+          <PlaygroundView
+            draft={draft}
+            variablesText={playgroundVariablesText}
+            variables={playgroundVariables}
+            result={playgroundResult}
+            onVariablesTextChange={setPlaygroundVariablesText}
+            onVariableChange={(name, value) => {
+              const nextVariables = {
+                ...playgroundVariables,
+                [name]: value
+              };
+              setPlaygroundVariables(nextVariables);
+              setPlaygroundVariablesText(formatJson(nextVariables));
+            }}
+            onRun={() => void handleRunPlayground()}
+          />
+        )}
+        {view === "versions" && (
+          <VersionsView
+            prompt={prompt}
+            onLoadVersion={(version) => {
+              seedDraftFromVersion(version);
+              setView("editor");
+            }}
+            onPublish={(version) => void handlePublish(version.version)}
+          />
+        )}
+        {view === "runtime" && (
+          <RuntimeView
+            project={project}
+            runtimeStatus={runtimeStatus}
+            selectedSlug={draft.slug}
+            endpoint={endpoint}
+            onRefresh={() => void refreshRuntimeStatus()}
+          />
+        )}
+        {view === "settings" && (
+          <SettingsView
+            project={project}
+            runtimeStatus={runtimeStatus}
+            onRefresh={() => void refreshRuntimeStatus()}
+          />
+        )}
+      </main>
+
+      <aside className="context-rail">
+        <h2>Context</h2>
+        <div className="rail-card">
+          <span className="label">Project</span>
+          <strong>{project?.config.project_name ?? "No project open"}</strong>
+          <code>{project?.root_path ?? "Open a project folder"}</code>
+        </div>
+        <div className="rail-card">
+          <span className="label">Prompt</span>
+          <strong>{draft.name}</strong>
+          <code>{draft.slug}</code>
+          {prompt ? <Badge tone="success">Published v{prompt.published_version}</Badge> : <Badge tone="warning">Draft</Badge>}
+        </div>
+        <div className="rail-card">
+          <span className="label">Endpoint</span>
+          <code>{endpoint}</code>
+        </div>
+        <div className="rail-card">
+          <span className="label">Runtime</span>
+          {runtimeStatus?.healthy ? <Badge tone="success">Healthy</Badge> : <Badge tone="warning">Check runtime</Badge>}
+          <span className="muted small">{runtimeStatus?.runtime_url ?? status?.runtime_url ?? "http://127.0.0.1:3000"}</span>
+        </div>
+        {prompt && (
+          <div className="rail-actions">
+            <Button variant="ghost" onClick={() => setView("versions")}>Versions</Button>
+            <Button variant="ghost" onClick={() => setView("playground")}>Playground</Button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function StatusStrip({ message, error, busy }: { message: string | null; error: string | null; busy: boolean }) {
+  if (!message && !error && !busy) {
+    return null;
+  }
+
+  return (
+    <div className={`status-strip ${error ? "status-error" : ""}`}>
+      {busy ? "Working..." : error ?? message}
+    </div>
+  );
+}
+
+function HomeView({
+  status,
+  onOpenProject,
+  onCreateProject
+}: {
+  status: Awaited<ReturnType<typeof getStatus>> | null;
+  onOpenProject: (projectRoot: string) => void;
+  onCreateProject: (input: { projectRoot: string; projectName: string; projectId: string }) => void;
+}) {
+  const [openPath, setOpenPath] = useState(status?.starter_project_root ?? "");
+  const [createPath, setCreatePath] = useState("");
+  const [projectName, setProjectName] = useState("My Prompt Project");
+  const [projectId, setProjectId] = useState("my-prompt-project");
+
+  useEffect(() => {
+    if (status?.starter_project_root && !openPath) {
+      setOpenPath(status.starter_project_root);
+    }
+  }, [openPath, status?.starter_project_root]);
+
+  return (
+    <section className="screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Local-first prompt studio</p>
+          <h1>Open a prompt project</h1>
+          <p>Project files on disk are the source of truth. The studio edits those files and the runtime serves the published versions.</p>
+        </div>
+      </header>
+      <div className="grid two">
+        <div className="panel">
+          <h2>Open project folder</h2>
+          <label>
+            Project path
+            <input value={openPath} onChange={(event) => setOpenPath(event.target.value)} placeholder="C:\\path\\to\\project" />
+          </label>
+          <div className="button-row">
+            <Button variant="primary" onClick={() => onOpenProject(openPath)}>Open project</Button>
+            {status?.starter_project_root && (
+              <Button onClick={() => onOpenProject(status.starter_project_root)}>Open starter project</Button>
+            )}
+          </div>
+        </div>
+        <div className="panel">
+          <h2>Create project</h2>
+          <label>
+            Project path
+            <input value={createPath} onChange={(event) => setCreatePath(event.target.value)} placeholder="C:\\path\\to\\new-project" />
+          </label>
+          <label>
+            Project name
+            <input value={projectName} onChange={(event) => setProjectName(event.target.value)} />
+          </label>
+          <label>
+            Project ID
+            <input value={projectId} onChange={(event) => setProjectId(event.target.value)} />
+          </label>
+          <Button variant="primary" onClick={() => onCreateProject({ projectRoot: createPath, projectName, projectId })}>
+            Create project
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ProjectViewScreen({
+  project,
+  runtimeStatus,
+  onNewPrompt,
+  onSelectPrompt
+}: {
+  project: ProjectView | null;
+  runtimeStatus: RuntimeStatus | null;
+  onNewPrompt: () => void;
+  onSelectPrompt: (prompt: PromptSummary) => void;
+}) {
+  return (
+    <section className="screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Project workspace</p>
+          <h1>{project?.config.project_name ?? "No project open"}</h1>
+          <p>{project?.root_path ?? "Open or create a project to start authoring prompts."}</p>
+        </div>
+        <Button variant="primary" onClick={onNewPrompt}>New prompt</Button>
+      </header>
+      <div className="grid three">
+        <div className="metric">
+          <span>Prompts</span>
+          <strong>{project?.prompts.length ?? 0}</strong>
+        </div>
+        <div className="metric">
+          <span>Runtime</span>
+          <strong>{runtimeStatus?.healthy ? "Healthy" : "Unknown"}</strong>
+        </div>
+        <div className="metric">
+          <span>Source</span>
+          <strong>Local files</strong>
+        </div>
+      </div>
+      <div className="panel">
+        <h2>Prompts</h2>
+        {project?.prompts.length ? (
+          <div className="list">
+            {project.prompts.map((prompt) => (
+              <button className="list-row" key={prompt.slug} onClick={() => onSelectPrompt(prompt)}>
+                <span>
+                  <strong>{prompt.name}</strong>
+                  <small>{prompt.slug}</small>
+                </span>
+                <span>{prompt.provider} / {prompt.model}</span>
+                <Badge tone="success">v{prompt.published_version}</Badge>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state">
+            <h3>No prompts yet</h3>
+            <p>Create the first prompt and publish v1 to make it callable from the local runtime.</p>
+            <Button variant="primary" onClick={onNewPrompt}>Create prompt</Button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function EditorView({
+  draft,
+  prompt,
+  selectedPromptSummary,
+  schemaText,
+  outputSchemaText,
+  hasUnsupportedTemperature,
+  onDraftChange,
+  onSchemaTextChange,
+  onOutputSchemaTextChange,
+  onModelConfigChange,
+  onSave,
+  onSaveAndPublish,
+  onRun,
+  onLoadVersion
+}: {
+  draft: PromptDraft;
+  prompt: PromptDetail | null;
+  selectedPromptSummary: PromptSummary | undefined;
+  schemaText: string;
+  outputSchemaText: string;
+  hasUnsupportedTemperature: boolean;
+  onDraftChange: (draft: PromptDraft) => void;
+  onSchemaTextChange: (value: string) => void;
+  onOutputSchemaTextChange: (value: string) => void;
+  onModelConfigChange: (patch: ModelConfigPatch) => void;
+  onSave: () => void;
+  onSaveAndPublish: () => void;
+  onRun: () => void;
+  onLoadVersion: (version: PromptVersion) => void;
+}) {
+  const provider = draft.model_config.target.provider;
+
+  return (
+    <section className="screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Prompt editor</p>
+          <h1>{draft.name}</h1>
+          <p>Save immutable versions, then publish the version your app should call.</p>
+        </div>
+        <div className="button-row">
+          <Button onClick={onRun}>Run in playground</Button>
+          <Button onClick={onSave}>Save version</Button>
+          <Button variant="primary" onClick={onSaveAndPublish}>Save and publish</Button>
+        </div>
+      </header>
+      <div className="grid editor-grid">
+        <div className="editor-stack">
+          <div className="panel">
+            <h2>Metadata</h2>
+            <div className="form-grid">
+              <label>
+                Name
+                <input value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} />
+              </label>
+              <label>
+                Slug
+                <input value={draft.slug} onChange={(event) => onDraftChange({ ...draft, slug: event.target.value })} />
+              </label>
+            </div>
+          </div>
+          <div className="panel">
+            <h2>System prompt</h2>
+            <textarea className="prompt-editor" value={draft.system_prompt} onChange={(event) => onDraftChange({ ...draft, system_prompt: event.target.value })} />
+          </div>
+          <div className="panel">
+            <h2>User template</h2>
+            <textarea className="prompt-editor tall" value={draft.user_template} onChange={(event) => onDraftChange({ ...draft, user_template: event.target.value })} />
+          </div>
+          <div className="panel">
+            <h2>Variables schema</h2>
+            <textarea className="code-editor" value={schemaText} onChange={(event) => onSchemaTextChange(event.target.value)} />
+          </div>
+          <div className="panel">
+            <h2>Output schema</h2>
+            <p className="muted small">Leave blank for text output.</p>
+            <textarea className="code-editor" value={outputSchemaText} onChange={(event) => onOutputSchemaTextChange(event.target.value)} />
+          </div>
+        </div>
+        <div className="panel sticky-panel">
+          <h2>Model</h2>
+          <label>
+            Provider
+            <select
+              value={provider}
+              onChange={(event) => {
+                const nextProvider = event.target.value as ProviderName;
+                onModelConfigChange({
+                  target: {
+                    kind: "direct",
+                    provider: nextProvider
+                  },
+                  model: providerModelSuggestions[nextProvider][0] ?? draft.model_config.model
+                });
+              }}
+            >
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="google">Google Gemini</option>
+              <option value="xai">xAI</option>
+            </select>
+          </label>
+          <label>
+            Model
+            <input
+              list="model-suggestions"
+              value={draft.model_config.model}
+              onChange={(event) => onModelConfigChange({ model: event.target.value })}
+            />
+            <datalist id="model-suggestions">
+              {providerModelSuggestions[provider].map((model) => (
+                <option key={model} value={model} />
+              ))}
+            </datalist>
+          </label>
+          <label>
+            Temperature
+            <input
+              type="number"
+              min="0"
+              max="2"
+              step="0.1"
+              disabled={isGpt5TemperatureUnsupported(draft)}
+              value={draft.model_config.temperature ?? ""}
+              onChange={(event) => {
+                const nextTemperature = event.target.value ? Number(event.target.value) : undefined;
+                onModelConfigChange(
+                  typeof nextTemperature === "number"
+                    ? { temperature: nextTemperature }
+                    : { temperature: undefined }
+                );
+              }}
+            />
+          </label>
+          {hasUnsupportedTemperature && (
+            <div className="notice warning">GPT-5-family models do not support temperature. It will be omitted on save/run.</div>
+          )}
+          <label>
+            Max tokens
+            <input
+              type="number"
+              min="1"
+              value={draft.model_config.max_tokens ?? ""}
+              onChange={(event) => {
+                const nextMaxTokens = event.target.value ? Number(event.target.value) : undefined;
+                onModelConfigChange(
+                  typeof nextMaxTokens === "number"
+                    ? { max_tokens: nextMaxTokens }
+                    : { max_tokens: undefined }
+                );
+              }}
+            />
+          </label>
+          <div className="divider" />
+          <h2>Versions</h2>
+          {prompt?.versions.map((version) => (
+            <button className="version-row" key={version.id} onClick={() => onLoadVersion(version)}>
+              <strong>v{version.version}</strong>
+              {version.version === prompt.published_version && <Badge tone="success">Published</Badge>}
+            </button>
+          )) ?? <p className="muted small">Save the first version to publish this prompt.</p>}
+          {selectedPromptSummary && (
+            <p className="muted small">Latest saved version: v{selectedPromptSummary.latest_version}</p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PlaygroundView({
+  draft,
+  variablesText,
+  variables,
+  result,
+  onVariablesTextChange,
+  onVariableChange,
+  onRun
+}: {
+  draft: PromptDraft;
+  variablesText: string;
+  variables: Record<string, unknown>;
+  result: PlaygroundResult | null;
+  onVariablesTextChange: (value: string) => void;
+  onVariableChange: (name: string, value: string) => void;
+  onRun: () => void;
+}) {
+  const properties = getSchemaProperties(draft.variables_schema);
+
+  return (
+    <section className="screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Playground</p>
+          <h1>{draft.name}</h1>
+          <p>Runs through the local runtime internal draft endpoint.</p>
+        </div>
+        <Button variant="primary" onClick={onRun}>Run prompt</Button>
+      </header>
+      <div className="grid two">
+        <div className="panel">
+          <h2>Variables</h2>
+          {properties.length > 0 && (
+            <div className="variable-list">
+              {properties.map((property) => (
+                <label key={property}>
+                  <code>{property}</code>
+                  <textarea
+                    value={String(variables[property] ?? "")}
+                    onChange={(event) => onVariableChange(property, event.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          <h3>Raw variables JSON</h3>
+          <textarea className="code-editor" value={variablesText} onChange={(event) => onVariablesTextChange(event.target.value)} />
+        </div>
+        <div className="panel">
+          <h2>Output</h2>
+          {result ? (
+            <div className="result">
+              <div className="result-meta">
+                <Badge tone="neutral">{result.provider}</Badge>
+                <Badge tone="neutral">{result.model}</Badge>
+                <Badge tone="success">{result.latency_ms}ms</Badge>
+              </div>
+              <pre>{formatJson("json" in result.output ? result.output.json : result.output.text)}</pre>
+              <div className="usage">
+                <span>Input {result.usage.input_tokens}</span>
+                <span>Output {result.usage.output_tokens}</span>
+                <span>Total {result.usage.total_tokens}</span>
+              </div>
+              {result.issues?.length ? (
+                <div className="notice warning">{result.issues.map((issue) => issue.message).join(" ")}</div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <h3>No run yet</h3>
+              <p>Enter variables and run the prompt to inspect normalized output.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function VersionsView({
+  prompt,
+  onLoadVersion,
+  onPublish
+}: {
+  prompt: PromptDetail | null;
+  onLoadVersion: (version: PromptVersion) => void;
+  onPublish: (version: PromptVersion) => void;
+}) {
+  return (
+    <section className="screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Versions</p>
+          <h1>{prompt?.slug ?? "No prompt selected"}</h1>
+          <p>Versions are immutable. Publishing updates the release pointer.</p>
+        </div>
+      </header>
+      <div className="panel">
+        {prompt?.versions.map((version) => (
+          <div className="version-card" key={version.id}>
+            <div>
+              <h2>v{version.version}</h2>
+              <p>{version.name}</p>
+              <code>{version.id}</code>
+            </div>
+            <div className="button-row">
+              {version.version === prompt.published_version && <Badge tone="success">Published</Badge>}
+              <Button onClick={() => onLoadVersion(version)}>Load in editor</Button>
+              <Button variant="primary" onClick={() => onPublish(version)}>Publish</Button>
+            </div>
+          </div>
+        )) ?? <p className="muted">Select a prompt to inspect versions.</p>}
+      </div>
+    </section>
+  );
+}
+
+function RuntimeView({
+  project,
+  runtimeStatus,
+  selectedSlug,
+  endpoint,
+  onRefresh
+}: {
+  project: ProjectView | null;
+  runtimeStatus: RuntimeStatus | null;
+  selectedSlug: string | null;
+  endpoint: string;
+  onRefresh: () => void;
+}) {
+  const fetchSnippet = `await fetch("${endpoint}", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ variables: { input_text: "Hello" } })
+});`;
+
+  return (
+    <section className="screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Runtime</p>
+          <h1>Local endpoint</h1>
+          <p>The public runtime shape stays the same locally and when deployed.</p>
+        </div>
+        <Button onClick={onRefresh}>Refresh</Button>
+      </header>
+      <div className="grid two">
+        <div className="panel">
+          <h2>Status</h2>
+          <div className="kv"><span>Runtime URL</span><code>{runtimeStatus?.runtime_url ?? "Unknown"}</code></div>
+          <div className="kv"><span>Health</span>{runtimeStatus?.healthy ? <Badge tone="success">Healthy</Badge> : <Badge tone="warning">Unknown</Badge>}</div>
+          <div className="kv"><span>Project sync</span>{runtimeStatus?.synced ? <Badge tone="success">Synced</Badge> : <Badge tone="warning">Not synced</Badge>}</div>
+          <div className="kv"><span>Project</span><code>{project?.root_path ?? "No project open"}</code></div>
+          {runtimeStatus?.error && <div className="notice warning">{runtimeStatus.error}</div>}
+        </div>
+        <div className="panel">
+          <h2>Endpoint</h2>
+          <code className="code-block">{endpoint}</code>
+          <h3>Generic fetch</h3>
+          <pre>{fetchSnippet}</pre>
+          {!selectedSlug && <p className="muted small">Select a prompt to get a concrete endpoint.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SettingsView({
+  project,
+  runtimeStatus,
+  onRefresh
+}: {
+  project: ProjectView | null;
+  runtimeStatus: RuntimeStatus | null;
+  onRefresh: () => void;
+}) {
+  return (
+    <section className="screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Settings</p>
+          <h1>Local configuration</h1>
+          <p>Provider keys stay in environment variables for this slice. The studio only shows status.</p>
+        </div>
+        <Button onClick={onRefresh}>Refresh</Button>
+      </header>
+      <div className="grid two">
+        <div className="panel">
+          <h2>Project</h2>
+          <div className="kv"><span>Name</span><strong>{project?.config.project_name ?? "No project"}</strong></div>
+          <div className="kv"><span>ID</span><code>{project?.config.project_id ?? "none"}</code></div>
+          <div className="kv"><span>Remote runtime</span><code>{project?.config.remote_runtime_url ?? "Not set"}</code></div>
+        </div>
+        <div className="panel">
+          <h2>Provider keys</h2>
+          {runtimeStatus?.provider_keys.map((key) => (
+            <div className="kv" key={key.env_var}>
+              <span>{key.provider}</span>
+              <span>
+                <code>{key.env_var}</code>{" "}
+                {key.configured ? <Badge tone="success">Configured</Badge> : <Badge tone="warning">Missing</Badge>}
+              </span>
+            </div>
+          )) ?? <p className="muted">Runtime status has not been loaded.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}

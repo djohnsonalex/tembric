@@ -1,0 +1,42 @@
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export interface StudioServerState {
+  getCurrentProjectRoot(): string | undefined;
+  setCurrentProjectRoot(projectRoot: string): void;
+}
+
+export interface StudioServerOptions {
+  runtimeBaseUrl: string;
+  starterProjectPath: string;
+  state: StudioServerState;
+  fetchImplementation: typeof fetch;
+}
+
+export function resolveDefaultStarterProjectPath(): string {
+  return fileURLToPath(new URL("../../../examples/starter-project", import.meta.url));
+}
+
+export function createStudioServerState(initialProjectRoot?: string): StudioServerState {
+  let currentProjectRoot = initialProjectRoot ? path.resolve(initialProjectRoot) : undefined;
+
+  return {
+    getCurrentProjectRoot() {
+      return currentProjectRoot;
+    },
+    setCurrentProjectRoot(projectRoot: string) {
+      currentProjectRoot = path.resolve(projectRoot);
+    }
+  };
+}
+
+export function createDefaultStudioServerOptions(): StudioServerOptions {
+  const starterProjectPath = resolveDefaultStarterProjectPath();
+
+  return {
+    runtimeBaseUrl: process.env.TEMBRIC_RUNTIME_URL ?? "http://127.0.0.1:3000",
+    starterProjectPath,
+    state: createStudioServerState(process.env.TEMBRIC_PROJECT_PATH),
+    fetchImplementation: fetch
+  };
+}

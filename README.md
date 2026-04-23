@@ -2,7 +2,7 @@
 
 Tembric is a local-first prompt studio with a deployable runtime for app builders.
 
-This repository now has an initial Phase 1 workspace scaffold. The source material remains in `docs/`, and the first implementation slice is intentionally focused on runtime, shared packages, and an example project fixture.
+This repository now has the runtime-first Phase 1 slice and the first Phase 2 local studio baseline. The source material remains in `docs/`, and implementation stays centered on local project files plus a reusable runtime.
 
 ## Current Source Documents
 
@@ -18,6 +18,8 @@ This repository now has an initial Phase 1 workspace scaffold. The source materi
 - `docs/current-state.md` captures implementation status, verification status, and the next likely work.
 - `docs/decisions/` contains decision records and the process for keeping repo knowledge current.
 - `apps/runtime/` is the initial Fastify runtime shell for Phase 1.
+- `apps/studio-server/` is the local Fastify backend for studio filesystem and project actions.
+- `apps/studio/` is the React and Vite local studio UI.
 - `packages/` contains the first shared packages for project format, core logic, and providers.
 - `examples/starter-project/` contains the initial example prompt project fixture.
 - Root-level files stay limited to entrypoint docs and workspace-level configuration.
@@ -35,6 +37,7 @@ Common commands:
 - `pnpm build`
 - `pnpm typecheck`
 - `pnpm test`
+- `pnpm studio:dev`
 - `pnpm runtime:live`
 - `pnpm smoke:starter-project`
 
@@ -53,6 +56,18 @@ To run the real runtime against `examples/starter-project` with OpenAI:
 
 The runtime defaults to `examples/starter-project`, so no extra project-path config is needed for the starter smoke path.
 
+## Local Studio Path
+
+To run the initial studio workflow locally:
+
+1. Create `.env` at the repo root from `.env.example`.
+2. Set `OPENAI_API_KEY` if you want real playground execution.
+3. Run `pnpm build`.
+4. Run `pnpm studio:dev`.
+5. Open the Vite URL, usually `http://127.0.0.1:4312`.
+
+The studio UI proxies `/api` requests to `apps/studio-server`, and studio-server proxies playground runs to `apps/runtime`.
+
 ## Current Implementation Direction
 
-The repo is currently executing the accepted Phase 1 runtime-first baseline. `apps/studio`, `apps/studio-server`, and `packages/sdk-js` are still intentionally deferred.
+The repo is currently executing the accepted Phase 2 studio baseline. `packages/sdk-js`, remote deploy flow, prompt folders, and hosted collaboration remain deferred.

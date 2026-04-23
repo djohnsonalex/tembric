@@ -4,6 +4,8 @@
     { "path": "./packages/project-spec" },
     { "path": "./packages/core" },
     { "path": "./packages/providers" },
-    { "path": "./apps/runtime" }
+    { "path": "./apps/runtime" },
+    { "path": "./apps/studio-server" },
+    { "path": "./apps/studio" }
   ]
 }

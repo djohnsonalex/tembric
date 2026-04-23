@@ -184,6 +184,104 @@ describe("runtime app", () => {
     });
   });
 
+  it("executes an unpublished prompt draft through the internal playground endpoint", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/internal/run-version",
+      payload: {
+        prompt_version: {
+          slug: "draft-prompt",
+          name: "Draft prompt",
+          system_prompt: "You are a concise product analyst.",
+          user_template: "Summarize this:\n\n{{feedback_text}}",
+          variables_schema: {
+            type: "object",
+            properties: {
+              feedback_text: {
+                type: "string"
+              }
+            },
+            required: ["feedback_text"]
+          },
+          model_config: {
+            target: {
+              kind: "direct",
+              provider: "openai"
+            },
+            model: "gpt-5-mini",
+            max_tokens: 400
+          },
+          output_schema: null
+        },
+        variables: {
+          feedback_text: "Users are confused by onboarding."
+        }
+      }
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      prompt: {
+        slug: "draft-prompt"
+      },
+      provider: "openai",
+      model: "gpt-5-mini",
+      output: {
+        text: "Users are confused by the onboarding flow."
+      },
+      issues: []
+    });
+  });
+
+  it("switches the active project through the internal runtime project endpoint", async () => {
+    const tempProject = await createTempProject({
+      slug: "runtime-switched-prompt",
+      name: "Runtime switched prompt",
+      model: "gpt-5-mini"
+    });
+    const tempApp = createApp({
+      projectRoot: starterProjectRoot,
+      providerRegistry: createProviderRegistry([fakeProvider])
+    });
+
+    try {
+      const switchResponse = await tempApp.inject({
+        method: "POST",
+        url: "/internal/runtime/project",
+        payload: {
+          project_root: tempProject.root
+        }
+      });
+
+      expect(switchResponse.statusCode).toBe(200);
+      expect(switchResponse.json()).toMatchObject({
+        ok: true,
+        project_id: "temp-project"
+      });
+
+      const runResponse = await tempApp.inject({
+        method: "POST",
+        url: `/v1/prompts/${tempProject.slug}/run`,
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(runResponse.statusCode).toBe(200);
+      expect(runResponse.json()).toMatchObject({
+        prompt: {
+          slug: "runtime-switched-prompt",
+          version: 1
+        }
+      });
+    } finally {
+      await tempApp.close();
+      await rm(tempProject.root, { recursive: true, force: true });
+    }
+  });
+
   it("returns a validation error when required variables are missing", async () => {
     const response = await app.inject({
       method: "POST",

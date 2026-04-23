@@ -12,6 +12,8 @@
     "runtime:live": "pnpm build && pnpm --filter @tembric/runtime start",
     "runtime:start": "pnpm --filter @tembric/runtime start",
     "smoke:starter-project": "node --env-file-if-exists=.env ./scripts/smoke-starter-project.mjs",
+    "studio:dev": "pnpm --parallel --filter @tembric/runtime --filter @tembric/studio-server --filter @tembric/studio run dev",
+    "studio-server:start": "pnpm --filter @tembric/studio-server start",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test"
   },

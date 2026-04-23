@@ -8,16 +8,18 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Last Updated
 
-2026-04-22
+2026-04-23
 
 ## Current Implementation Status
 
-Tembric now has a working runtime-first Phase 1 slice.
+Tembric now has a working runtime-first Phase 1 slice and the first Phase 2 local studio baseline.
 
 Implemented:
 
 - `pnpm` TypeScript monorepo workspace
 - `apps/runtime` Fastify service
+- `apps/studio-server` Fastify local backend for studio filesystem/project actions
+- `apps/studio` React and Vite local UI
 - `packages/project-spec` for project types, JSON Schema validation, disk loading, and write/save utilities
 - `packages/core` for published-version resolution and prompt template rendering
 - `packages/providers` with:
@@ -33,6 +35,8 @@ Runtime behavior currently implemented:
 
 - `GET /health`
 - `POST /v1/prompts/:slug/run`
+- `POST /internal/run-version` for studio playground execution of unpublished drafts
+- `POST /internal/runtime/project` for syncing the local runtime to the currently open studio project
 - load project from disk
 - resolve published prompt version
 - validate input variables against prompt JSON Schema
@@ -47,6 +51,28 @@ Project-spec write utilities currently implemented:
 - save `tembric.config.json`
 - save immutable prompt version files
 - publish a version by updating `release.json`
+- validate prompt drafts for internal playground execution
+
+Studio-server behavior currently implemented:
+
+- open an existing project folder by path
+- create a project folder
+- list project prompts
+- inspect prompt versions
+- save a draft as the next immutable version
+- publish or roll back by updating `release.json`
+- proxy playground runs to the runtime internal draft endpoint
+- report local runtime health and provider key env-var status
+
+Studio UI behavior currently implemented:
+
+- project home for opening or creating projects
+- project workspace with prompt list
+- prompt editor for metadata, system prompt, user template, schemas, and model config
+- playground with schema-derived variable inputs and raw JSON fallback
+- versions view with load and publish actions
+- runtime view with local endpoint snippet
+- settings view with project and provider-key status
 
 ## Verification Status
 
@@ -55,6 +81,8 @@ Verified locally in this repo:
 - `pnpm build`
 - `pnpm typecheck`
 - `pnpm test`
+
+Note: `pnpm build` completed under Node.js 22.11.0, but Vite emitted a warning that it prefers Node.js 20.19+ or 22.12+.
 
 Previously verified with a live OpenAI API key on 2026-04-22:
 
@@ -72,36 +100,40 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 
 - package manager: `pnpm`
 - runtime framework: Fastify
+- studio framework: React + Vite
 - project format: JSON on disk
 - schema validation: JSON Schema + Ajv
-- local secrets for Phase 1: environment variables only
+- local secrets for V1: environment variables only
 - default runtime project path: `examples/starter-project`
 - local env file support: repo-root `.env`
+- default runtime URL for studio-server: `http://127.0.0.1:3000`
+- default studio-server URL for studio dev proxy: `http://127.0.0.1:4311`
+- default studio dev URL: `http://127.0.0.1:4312`
 
 ## Current Limitations
 
-- no UI or `apps/studio` yet
-- no `apps/studio-server` yet
+- studio UI is an initial workflow slice, not a polished componentized app
+- studio project open/create uses typed paths rather than an OS-native folder picker
+- prompt drafts are browser/local request state only and are not persisted until saved as versions
+- prompt variables use raw JSON Schema editing with basic generated playground inputs
+- no prompt folders or nested organization yet
 - only OpenAI is implemented as a real transport adapter
 - runtime loads the prompt project from disk per request
-- there is no publish/save semantic validation path yet outside runtime execution
-- there is no CLI yet for creating/editing/publishing prompt projects outside library usage
+- studio-managed local secret storage is not implemented
+- remote deploy flow is not implemented
 
 ## Recommended Next Steps
 
-If continuing Phase 1 before starting UI work, the strongest next tasks are:
+The strongest next tasks are:
 
-1. Improve runtime execution robustness.
-   Add clearer provider error mapping, optional project caching/reload behavior, and more provider-focused integration coverage.
+1. Improve the studio editor UX.
+   Split the current single-file React UI into focused components, add dirty-state navigation protection, and replace raw variables editing with a simple variable builder.
 
 2. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
-   The capability registry and planner now exist, but only OpenAI can actually execute requests.
+   The capability registry and planner now exist, but only OpenAI can actually execute requests. This can wait until provider API keys are available.
 
-3. Add a small CLI or script layer over `project-spec`.
-   Reuse the capability planner there so invalid save/publish combinations are caught before runtime.
-
-4. Decide when to start Phase 2.
-   Once Phase 1 feels stable enough, begin `apps/studio` with a minimal shell and prompt-management workflow.
+3. Add the Phase 3 deploy bundle path.
+   Build project bundles, add remote runtime deploy persistence, and expand the runtime screen into deploy controls.
 
 ## Handoff Note
 
