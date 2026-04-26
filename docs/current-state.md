@@ -130,7 +130,7 @@ The strongest next tasks are:
    Build validated project bundles, add remote runtime deploy persistence, hot-load active bundles, and expand the runtime screen into deploy controls.
 
 2. Make prompt release state obvious.
-   Show saved version, locally published version, deployed active version, last deploy status, and rollback path so Tembric feels like a prompt release surface rather than only an editor.
+   Show saved version, release labels, locally published version, deployed active version, last deploy status, and rollback path so Tembric feels like a prompt control surface rather than only an editor.
 
 3. Improve app integration.
    Add copy-paste examples for generic fetch, Supabase Edge Functions, and Swift against the stable runtime endpoint. Add the JS SDK after the endpoint/deploy story is stable.

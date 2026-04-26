@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file guides coding agents working in the Tembric repo before and during early implementation.
+This file guides coding agents working in the Tembric repo.
 
 ## Read Order
 
@@ -20,15 +20,26 @@ This file guides coding agents working in the Tembric repo before and during ear
 - Prefer small, reversible repo-organization changes over speculative build scaffolding.
 - Treat this repository as public and open source by default.
 - Use `pnpm` for workspace dependency and script management.
-- The current implementation scaffold is intentionally limited to `apps/runtime`, `packages/project-spec`, `packages/core`, `packages/providers`, and `examples/starter-project`.
-- Do not add `apps/studio`, `apps/studio-server`, or `packages/sdk-js` until the work actually reaches those phases.
+- The current implementation includes `apps/runtime`, `apps/studio`, `apps/studio-server`, `packages/project-spec`, `packages/core`, `packages/providers`, and `examples/starter-project`.
+- Do not add new top-level apps or packages unless the current implementation phase requires them.
 - Read `docs/current-state.md` before resuming implementation work so the latest verified status and next steps are visible.
 
 ## Product And Architecture Guardrails
 
+- Lead with the product frame: Tembric is a lightweight prompt control layer for builders shipping AI features.
+- Use the core workflow frame consistently: record -> test -> promote -> execute.
+- Do not describe Tembric primarily as LLM routing, LLMOps, observability, workflow automation, an agent builder, a RAG platform, or an AI workspace.
+- Keep V1 scope centered on prompt registry, versions and diffs, variables, local test surface, fixtures, release labels, basic promotion, rollback, and one clean execution endpoint.
+- Keep V1 out of agent builders, RAG platforms, workflow canvases, broad observability dashboards, complex routing policy engines, enterprise RBAC, marketplaces, prompt hubs, and AI workspace features.
 - Preserve the local-first stance.
 - Treat project files on disk as the canonical source of truth.
 - Keep authoring/studio concerns separate from runtime concerns.
+- Treat direct provider keys as a hard V1 principle. OpenRouter or other gateways may be future optional adapters only, not core architecture.
+- Treat provider abstraction as internal plumbing, not the main user-facing promise.
+- Treat the single API call as prompt execution by slug, version, or label: compile variables, run the selected provider/model, log locally, and return a normalized response.
+- Optimize V1 for technical solo founders, indie hackers, product engineers, and vibe coders shipping AI features into apps.
+- Keep PMs, designers, operators, and domain experts in mind as secondary prompt-editing collaborators, not as a reason to build enterprise workflow.
+- Do not optimize V1 around enterprise buyers, procurement, governance, RBAC, or large-team admin workflows.
 - Do not introduce a required hosted control plane or database for V1 unless the source docs are explicitly changed.
 - Respect the V1 scope and out-of-scope sections before adding features.
 

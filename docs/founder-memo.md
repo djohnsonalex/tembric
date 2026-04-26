@@ -2,15 +2,17 @@
 
 ### Working thesis
 
-Build the lightweight prompt system of record and execution runtime for lean AI apps - starting local.
+Build the lightweight prompt control layer for builders shipping AI features - starting local.
 
-A user creates and versions prompts in a local studio, tests them through a real local endpoint, and deploys a lightweight runtime when ready. Their app calls one stable endpoint, while model and provider choices stay hidden behind the scenes.
+A user records and versions prompts in a local studio, tests them through a real local endpoint, promotes a release when ready, and executes that release through a lightweight runtime. Their app calls one stable endpoint, while model and provider choices stay explicit in the prompt config and hidden from app code.
 
 The first user is not an AI infra team. It is the solo founder, PM, designer, indie hacker, or semi-technical builder shipping AI features without wanting to assemble a full LLMOps stack.
 
 This is no longer best framed as a hosted prompt SaaS for small teams, and it should not be led as a local-model platform, gateway, or broad LLMOps suite. The stronger framing is:
 
 - a lightweight prompt system of record and execution runtime for apps
+- a lightweight prompt control layer for builders shipping AI features
+- record -> test -> promote -> execute
 - version, test, and ship prompts with your own provider keys
 - Git discipline for prompts, without the redeploy tax
 - a local-first prompt studio for apps
@@ -52,7 +54,7 @@ The primitives are already validated elsewhere:
 - prompt versioning
 - playgrounds
 - deployment and invocation
-- provider abstraction
+- provider adapters
 - stable runtime APIs
 
 The opening is not a new primitive. It is a different product shape:
@@ -99,21 +101,21 @@ Local-first is the workflow and trust model. It should not become the whole prod
 
 #### Primary ICP
 
-Solo founders and very small startup teams building AI-powered web or mobile apps.
+Technical solo founders, indie hackers, product engineers, and vibe coders shipping AI features into web or mobile apps.
 
 Typical profile:
 
-- 1-2 person team, sometimes up to 5
+- solo builder or 1-2 person team, sometimes up to 5
 - no dedicated AI engineer
 - building with lightweight modern tooling
 - wants one place to edit and version prompts
-- wants model and provider abstraction
+- wants direct provider keys without provider details leaking through app code
 - wants a real endpoint during development
 - does not want to buy a broad observability or evals platform yet
 
 #### Secondary ICP
 
-PMs, designers, and operators building internal tools, prototypes, or early production AI features with limited engineering support.
+PMs, designers, operators, and domain experts who help edit, review, or test prompts for internal tools, prototypes, or early production AI features.
 
 #### Later ICP
 
@@ -223,12 +225,16 @@ Ship only the minimum primitives needed to prove the job:
 - variables
 - model and provider settings
 - versions
+- diffs
+- fixtures
+- release labels
 - publish and rollback
 
 **Playground**
 - enter variables
 - run prompt
 - inspect outputs
+- test against fixtures
 - optionally compare 2-3 models
 
 **Local runtime**
@@ -238,7 +244,9 @@ Ship only the minimum primitives needed to prove the job:
 **Deployable runtime**
 - publish prompts to a lightweight server
 - production app calls a stable endpoint
-- routing stays hidden behind the runtime
+- promote local published state to a deployed runtime bundle
+- roll back by returning a release label or deployed bundle to a known-good version
+- routing stays basic and understandable: selected provider and model, local versus cloud, and maybe simple fallback later
 
 **Copy-paste integrations**
 - JavaScript
@@ -258,6 +266,11 @@ That is enough to prove the core job.
 - advanced RBAC
 - approval systems
 - advanced agent workflows
+- RAG platforms
+- workflow canvases
+- complex routing policy engines
+- marketplace or prompt hub features
+- broad AI workspace features
 - broad observability
 - auto-optimization
 - "AI operating system" positioning
@@ -357,7 +370,7 @@ These are too broad, too technical, and too close to existing categories.
 
 The narrow wedge is:
 
-**a prompt release and execution layer for app builders who want prompt versioning, simple testing, provider abstraction, and a stable endpoint - without heavy setup or hosted lock-in**
+**a prompt release and execution layer for app builders who want prompt versioning, simple testing, direct provider keys, and a stable endpoint - without heavy setup or hosted lock-in**
 
 This wedge is smaller and more concrete than "LLMOps for small teams," which is too broad and invites direct comparison with much larger platforms.
 

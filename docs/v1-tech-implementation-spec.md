@@ -2,21 +2,21 @@
 
 ## Purpose
 
-Build the V1 of a lightweight prompt system of record and execution runtime for app builders.
+Build the V1 of a lightweight prompt control layer for builders shipping AI features.
 
 The goal of V1 is to prove one simple release/runtime workflow:
 
-1. author prompts locally
+1. record prompts locally
 2. test them through a real local endpoint
-3. publish or roll back explicit prompt versions
-4. deploy a lightweight runtime bundle
-5. have the app call the same endpoint shape in production
+3. promote explicit prompt versions with release labels
+4. execute through the same endpoint shape in development and production
 
 V1 should optimize for:
 
 - prompt records as durable app artifacts
 - explicit publish, deploy, and rollback state
 - a stable app-facing execution surface
+- direct provider keys as the V1 provider model
 - local-first usage
 - simple architecture
 - low operating cost
@@ -103,6 +103,11 @@ The following are explicitly out of scope:
 - analytics dashboards
 - workflow orchestration
 - agent tooling
+- RAG platforms
+- workflow canvases
+- complex routing policy engines
+- marketplaces or prompt hubs
+- broad AI workspace features
 - automatic prompt optimization
 - secret syncing from local studio to remote runtime
 - required gateway support
@@ -114,7 +119,7 @@ Optional adapters such as Vercel AI Gateway or OpenRouter should be treated as f
 
 # Current V1 priority
 
-After the runtime-first Phase 1 slice and initial Phase 2 studio baseline, the highest-priority path is the prompt release/runtime loop:
+After the runtime-first Phase 1 slice and initial Phase 2 studio baseline, the highest-priority path is the prompt control loop:
 
 1. build validated deploy bundles from project files
 2. persist and hot-load active bundles in the remote runtime
@@ -122,6 +127,35 @@ After the runtime-first Phase 1 slice and initial Phase 2 studio baseline, the h
 4. provide copy-paste app integration against the stable runtime endpoint
 
 Provider breadth, editor polish, prompt organization, and heavier testing features should follow this loop rather than precede it unless they directly unblock the release/runtime path.
+
+The core product language for V1 is record -> test -> promote -> execute.
+
+---
+
+# V1 product boundary
+
+V1 should include:
+
+- prompt registry
+- immutable versions and computed diffs
+- variables
+- local test surface
+- fixtures
+- release labels
+- basic local-to-deployed promotion
+- rollback
+- one clean execution endpoint
+
+V1 should avoid:
+
+- agent builders
+- RAG platforms
+- workflow canvases
+- broad observability dashboards
+- complex routing policy engines
+- enterprise RBAC
+- marketplaces or prompt hubs
+- AI workspace features
 
 ---
 
@@ -277,7 +311,9 @@ These files should contain:
 
 - prompt definitions
 - versions
+- fixtures
 - publish state
+- release labels
 - project metadata
 
 ## Non-canonical local storage
@@ -390,11 +426,14 @@ Example `prompts/summarize-feedback/release.json`:
 ```
 {
   "slug":"summarize-feedback",
-  "published_version":2
+  "published_version":2,
+  "labels": {
+    "production":2
+  }
 }
 ```
 
-This keeps version state separate from version content.
+This keeps release state separate from version content. `published_version` is the simple V1 production pointer; `labels.production` is the named form of the same release state and leaves room for explicit label-based execution without adding enterprise environment management.
 
 ---
 
@@ -405,7 +444,8 @@ A prompt in V1 consists of:
 - slug
 - display name
 - one or more immutable versions
-- one published version pointer
+- one or more release labels
+- one published version pointer for the default production release
 
 A prompt version consists of:
 
@@ -422,12 +462,13 @@ A prompt version consists of:
 ## Rules
 
 - versions are immutable once created
-- publishing means updating the release pointer
-- rollback means pointing release back to an earlier version
+- publishing means updating a release label, with `production` as the default V1 label
+- rollback means pointing a release label back to an earlier version
+- promotion means moving a local release label into the deployed runtime bundle
 
 ## No branching in V1
 
-Do not support prompt branches, environments, or parallel draft trees in V1.
+Do not support prompt branches, enterprise environment matrices, or parallel draft trees in V1.
 
 Draft editing can happen in the studio, but persisted versions should be simple numbered snapshots.
 
@@ -461,11 +502,14 @@ Request:
 
 ```
 {
+  "label": "production",
   "variables": {
     "feedback_text":"Users are confused by onboarding."
   }
 }
 ```
+
+If `label` and `version` are omitted, the runtime uses the prompt's default published production release. V1 should support execution by slug with the default label first; explicit `label` or `version` selection can use the same endpoint shape as the release model matures.
 
 Response for text output:
 
@@ -618,7 +662,7 @@ Do not require a specific platform.
 
 ## Core principle
 
-Provider support in V1 should be implemented through a provider-agnostic adapter layer.
+Provider support in V1 should be implemented through a provider-agnostic adapter layer. This is internal plumbing, not the main user-facing promise.
 
 The product should not center OpenRouter or any gateway in V1.
 
@@ -641,6 +685,8 @@ Later versions may add gateway adapters for:
 - OpenRouter
 
 But these should not be required in V1.
+
+Tembric should not compete with LiteLLM, OpenRouter, or Portkey on advanced gateway intelligence. Routing should stay basic and understandable in V1: selected provider and model, local versus cloud, and maybe simple fallback later.
 
 ## Provider target shape
 
@@ -713,14 +759,15 @@ The runtime should depend on this interface, not on provider-specific clients di
 ## Public runtime execution flow
 
 1. receive request for `POST /v1/prompts/:slug/run`
-2. resolve slug to published version
+2. resolve slug plus optional version or label to a concrete prompt version
 3. validate variables against the version schema
 4. render prompt messages
 5. resolve provider target from the prompt version
 6. fetch provider API key from runtime environment or local config
 7. invoke provider adapter
-8. normalize response
-9. return response to caller
+8. write minimal local logs without prompt content by default
+9. normalize response
+10. return response to caller
 
 ## Playground execution flow
 

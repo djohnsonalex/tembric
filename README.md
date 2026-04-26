@@ -1,8 +1,10 @@
 # Tembric
 
-Tembric is a lightweight prompt system of record and execution runtime for app builders.
+Tembric is a lightweight prompt control layer for builders shipping AI features.
 
-It starts local: prompts live in portable project files, can be tested through a real runtime, and can be deployed to a lightweight self-hosted runtime when ready. The source material remains in `docs/`, and implementation stays centered on local project files plus a reusable app-facing runtime.
+It helps small teams record, test, promote, and execute prompts without adopting an LLMOps platform, gateway business, observability suite, or workflow automation tool.
+
+It starts local: prompts live in portable project files, use direct provider keys, can be tested through a real runtime, and can be promoted to a lightweight self-hosted runtime when ready. The source material remains in `docs/`, and implementation stays centered on local project files plus one clean app-facing execution endpoint.
 
 ## Current Source Documents
 
@@ -23,6 +25,16 @@ It starts local: prompts live in portable project files, can be tested through a
 - `packages/` contains the first shared packages for project format, core logic, and providers.
 - `examples/starter-project/` contains the initial example prompt project fixture.
 - Root-level files stay limited to entrypoint docs and workspace-level configuration.
+
+## Product Boundaries
+
+The initial ICP is narrow: technical solo founders, indie hackers, product engineers, and vibe coders shipping AI features into apps. PMs, designers, operators, and domain experts are secondary collaborators who help edit and test prompts, not the reason to build enterprise workflow in V1.
+
+V1 includes prompt registry, versions and diffs, variables, local testing, fixtures, release labels, basic local-to-deployed promotion, rollback, and one clean execution endpoint.
+
+V1 avoids agent builders, RAG platforms, workflow canvases, broad observability dashboards, complex routing policy engines, enterprise RBAC, marketplaces, prompt hubs, and AI workspace features.
+
+The single API call means an app calls Tembric by prompt slug, version, or label; Tembric compiles variables, runs the selected provider and model with the user's direct provider key, logs locally, and returns a normalized response.
 
 ## Workspace Tooling
 

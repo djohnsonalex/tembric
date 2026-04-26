@@ -44,7 +44,7 @@ The UI should be understandable to solo founders, PMs, designers, and semi-techn
 
 ### 4. Obvious to use
 
-The core workflow should feel self-explanatory: open a project, edit a prompt, test it locally, and publish or deploy without hunting through dense UI or learning product-specific jargon.
+The core workflow should feel self-explanatory: record a prompt, test it locally, promote a release, and execute it from an app without hunting through dense UI or learning product-specific jargon.
 
 ### 5. Local trust
 
