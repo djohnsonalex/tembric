@@ -2,14 +2,17 @@
 
 ### Working thesis
 
-Build the simplest way for app builders to keep prompts out of their codebase - starting local.
+Build the lightweight prompt system of record and execution runtime for lean AI apps - starting local.
 
 A user creates and versions prompts in a local studio, tests them through a real local endpoint, and deploys a lightweight runtime when ready. Their app calls one stable endpoint, while model and provider choices stay hidden behind the scenes.
 
 The first user is not an AI infra team. It is the solo founder, PM, designer, indie hacker, or semi-technical builder shipping AI features without wanting to assemble a full LLMOps stack.
 
-This is no longer best framed as a hosted prompt SaaS for small teams. The stronger framing is:
+This is no longer best framed as a hosted prompt SaaS for small teams, and it should not be led as a local-model platform, gateway, or broad LLMOps suite. The stronger framing is:
 
+- a lightweight prompt system of record and execution runtime for apps
+- version, test, and ship prompts with your own provider keys
+- Git discipline for prompts, without the redeploy tax
 - a local-first prompt studio for apps
 - editable prompts for apps, with a deployable runtime
 - keep prompts out of your codebase without buying an LLMOps tooling stack
@@ -38,11 +41,11 @@ The pain in one sentence:
 
 The opportunity is still not "prompt management" in the abstract.
 
-The opportunity is giving app builders the simplest possible way to edit prompts outside the codebase, test them through a real endpoint, and deploy them when ready.
+The opportunity is giving app builders the simplest possible way to treat prompts as durable app infrastructure: record them, test them, publish them, run them through a stable endpoint, and roll back when needed.
 
 More plainly:
 
-**editable prompts for apps, starting local and deployable when needed**
+**version, test, and ship prompts for apps, starting local and deployable when needed**
 
 The primitives are already validated elsewhere:
 
@@ -86,7 +89,9 @@ It also removes major early burdens:
 
 The product becomes less "collaborative SaaS for prompt ops" and more:
 
-**a local-first prompt studio and deployable prompt runtime for app builders**
+**a prompt system of record and deployable execution runtime for app builders**
+
+Local-first is the workflow and trust model. It should not become the whole product category.
 
 ---
 
@@ -352,7 +357,7 @@ These are too broad, too technical, and too close to existing categories.
 
 The narrow wedge is:
 
-**a local-first prompt studio for app builders who want prompt versioning, simple testing, provider abstraction, and a stable endpoint - without heavy setup or hosted lock-in**
+**a prompt release and execution layer for app builders who want prompt versioning, simple testing, provider abstraction, and a stable endpoint - without heavy setup or hosted lock-in**
 
 This wedge is smaller and more concrete than "LLMOps for small teams," which is too broad and invites direct comparison with much larger platforms.
 
@@ -424,10 +429,10 @@ The company should no longer be framed primarily as:
 
 It should be framed as:
 
-**a local-first prompt studio with an optional deployable runtime for app builders**
+**a lightweight prompt system of record and execution runtime for app builders**
 
 More plainly:
 
-**editable prompts for apps, starting local and deployable when needed**
+**version, test, and ship prompts for apps, starting local and deployable when needed**
 
 That direction is more differentiated, more OSS-native, cheaper to operate, better matched to the real first user, and better sequenced for how the product can actually earn adoption. :contentReference[oaicite:0]{index=0}

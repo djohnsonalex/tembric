@@ -2,17 +2,21 @@
 
 ## Purpose
 
-Build the V1 of a local-first prompt studio with a deployable runtime for app builders.
+Build the V1 of a lightweight prompt system of record and execution runtime for app builders.
 
-The goal of V1 is to prove one simple workflow:
+The goal of V1 is to prove one simple release/runtime workflow:
 
 1. author prompts locally
 2. test them through a real local endpoint
-3. deploy a lightweight runtime
-4. have the app call the same endpoint shape in production
+3. publish or roll back explicit prompt versions
+4. deploy a lightweight runtime bundle
+5. have the app call the same endpoint shape in production
 
 V1 should optimize for:
 
+- prompt records as durable app artifacts
+- explicit publish, deploy, and rollback state
+- a stable app-facing execution surface
 - local-first usage
 - simple architecture
 - low operating cost
@@ -105,6 +109,19 @@ The following are explicitly out of scope:
 - required cloud services
 
 Optional adapters such as Vercel AI Gateway or OpenRouter should be treated as future work and not part of V1.
+
+---
+
+# Current V1 priority
+
+After the runtime-first Phase 1 slice and initial Phase 2 studio baseline, the highest-priority path is the prompt release/runtime loop:
+
+1. build validated deploy bundles from project files
+2. persist and hot-load active bundles in the remote runtime
+3. make local published state versus deployed active state obvious in the studio
+4. provide copy-paste app integration against the stable runtime endpoint
+
+Provider breadth, editor polish, prompt organization, and heavier testing features should follow this loop rather than precede it unless they directly unblock the release/runtime path.
 
 ---
 
@@ -1032,18 +1049,24 @@ If needed, simple bearer token support can be added, but it should not become a 
 
 ## Phase 3
 
-- add Anthropic, Google, and xAI direct adapters
 - implement bundle build and validation
 - implement remote deploy endpoint
 - persist bundle to disk on runtime
+- expose deployed active-version state in the runtime and studio
 - document self-host deployment
 
 ## Phase 4
 
 - add JS SDK
 - add copy-paste examples
-- improve local credential storage
+- improve app-integration snippets for generic fetch, Supabase Edge Functions, and Swift
 - polish errors and DX
+
+## Phase 5
+
+- add Anthropic, Google, and xAI direct adapters
+- improve local credential storage
+- improve the studio editor UX
 
 ---
 

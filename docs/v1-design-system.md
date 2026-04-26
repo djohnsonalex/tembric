@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document defines a basic V1 design system for the local-first prompt studio described in the founder memo and implementation spec.
+This document defines a basic V1 design system for the prompt system of record and execution runtime described in the founder memo and implementation spec.
 
 The design direction for V1 is:
 
@@ -16,7 +16,7 @@ The product should feel:
 - focused
 - lightweight
 - more like a clean developer tool than an AI playground
-- more like a prompt CMS than an enterprise control plane
+- more like a prompt release tool than an enterprise control plane
 
 It should not feel:
 
@@ -53,6 +53,8 @@ The product should visually reinforce the idea that the user is working with loc
 ### 6. Operational clarity
 
 Published state, provider state, endpoint state, runtime health, and deploy state should always be easy to identify.
+
+The interface should make the release/runtime loop legible: what version is saved, what version is published locally, what bundle is deployed remotely, and what endpoint an app should call.
 
 ---
 

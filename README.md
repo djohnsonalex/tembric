@@ -1,8 +1,8 @@
 # Tembric
 
-Tembric is a local-first prompt studio with a deployable runtime for app builders.
+Tembric is a lightweight prompt system of record and execution runtime for app builders.
 
-This repository now has the runtime-first Phase 1 slice and the first Phase 2 local studio baseline. The source material remains in `docs/`, and implementation stays centered on local project files plus a reusable runtime.
+It starts local: prompts live in portable project files, can be tested through a real runtime, and can be deployed to a lightweight self-hosted runtime when ready. The source material remains in `docs/`, and implementation stays centered on local project files plus a reusable app-facing runtime.
 
 ## Current Source Documents
 
@@ -70,4 +70,4 @@ The studio UI proxies `/api` requests to `apps/studio-server`, and studio-server
 
 ## Current Implementation Direction
 
-The repo is currently executing the accepted Phase 2 studio baseline. `packages/sdk-js`, remote deploy flow, prompt folders, and hosted collaboration remain deferred.
+The repo is currently shifting from the accepted Phase 2 studio baseline toward the prompt release/runtime loop. Remote deploy flow and app integration are the next strategic priorities; `packages/sdk-js`, prompt folders, and hosted collaboration remain deferred unless they directly support that loop.

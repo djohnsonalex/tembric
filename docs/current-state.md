@@ -8,7 +8,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Last Updated
 
-2026-04-25
+2026-04-26
 
 ## Current Implementation Status
 
@@ -126,14 +126,20 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 
 The strongest next tasks are:
 
-1. Improve the studio editor UX.
+1. Add the Phase 3 deploy bundle path.
+   Build validated project bundles, add remote runtime deploy persistence, hot-load active bundles, and expand the runtime screen into deploy controls.
+
+2. Make prompt release state obvious.
+   Show saved version, locally published version, deployed active version, last deploy status, and rollback path so Tembric feels like a prompt release surface rather than only an editor.
+
+3. Improve app integration.
+   Add copy-paste examples for generic fetch, Supabase Edge Functions, and Swift against the stable runtime endpoint. Add the JS SDK after the endpoint/deploy story is stable.
+
+4. Improve the studio editor UX.
    Split the current single-file React UI into focused components, add dirty-state navigation protection, and replace raw variables editing with a simple variable builder.
 
-2. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
-   The capability registry and planner now exist, but only OpenAI can actually execute requests. This can wait until provider API keys are available.
-
-3. Add the Phase 3 deploy bundle path.
-   Build project bundles, add remote runtime deploy persistence, and expand the runtime screen into deploy controls.
+5. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
+   The capability registry and planner now exist, but only OpenAI can actually execute requests. Provider breadth should follow the release/runtime loop unless a specific integration demo requires it.
 
 ## Handoff Note
 

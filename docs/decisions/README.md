@@ -44,3 +44,4 @@ Use sequential, kebab-case filenames:
 - [0002 Public Repo Default](0002-public-repo-default.md)
 - [0003 V1 Build Baseline](0003-v1-build-baseline.md)
 - [0004 Phase 2 Studio Baseline](0004-phase-2-studio-baseline.md)
+- [0005 Positioning And Build Priority Refinement](0005-positioning-and-build-priority-refinement.md)
