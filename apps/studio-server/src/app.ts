@@ -8,7 +8,9 @@ import {
   savePromptVersion,
   validatePromptDraft,
   validateTembricProjectConfig,
+  type LoadedProject,
   type PromptDraft,
+  type RuntimeBundle,
   type TembricProjectConfig
 } from "@tembric/project-spec";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -24,6 +26,8 @@ import {
 import {
   createVersionFromDraft,
   getNextPromptVersionNumber,
+  getPromptReleaseLabels,
+  getPromptVersions,
   serializeProject,
   serializePrompt
 } from "./project-view.js";
@@ -55,6 +59,11 @@ interface PlaygroundRunBody {
 interface DeployProjectBody {
   remote_runtime_url: string;
   deploy_token: string;
+}
+
+interface ReleaseStatusBody {
+  remote_runtime_url?: string;
+  deploy_token?: string;
 }
 
 interface UpdateProjectConfigBody {
@@ -115,6 +124,15 @@ const deployProjectBodySchema = {
     deploy_token: { type: "string", minLength: 1 }
   },
   required: ["remote_runtime_url", "deploy_token"],
+  additionalProperties: false
+} as const;
+
+const releaseStatusBodySchema = {
+  type: "object",
+  properties: {
+    remote_runtime_url: { type: "string", minLength: 1 },
+    deploy_token: { type: "string", minLength: 1 }
+  },
   additionalProperties: false
 } as const;
 
@@ -276,6 +294,301 @@ async function ensureProjectRootAvailable(projectRoot: string): Promise<void> {
   throw new Error(
     `Cannot create project at "${projectRoot}" because the folder already exists and is not empty.`
   );
+}
+
+interface RuntimeBundleSummaryView {
+  bundle_id: string;
+  created_at: string;
+  activated_at: string | null;
+  project_id: string;
+  project_name: string;
+  prompt_count: number;
+  prompts: Array<{
+    slug: string;
+    published_version: number;
+    labels: Record<string, number>;
+  }>;
+}
+
+interface RemoteDeployStatusView {
+  ok: boolean;
+  active_source: "project" | "bundle";
+  project_root: string | null;
+  bundle_path: string | null;
+  bundle: RuntimeBundleSummaryView | null;
+}
+
+interface ReleaseRemoteState {
+  checked: boolean;
+  error: string | null;
+  active_source: "project" | "bundle" | null;
+  project_root: string | null;
+  bundle_path: string | null;
+  bundle: RuntimeBundleSummaryView | null;
+  project_matches: boolean | null;
+}
+
+type ReleaseStateKind =
+  | "live"
+  | "draft_newer"
+  | "ready_to_deploy"
+  | "not_deployed"
+  | "remote_unknown"
+  | "wrong_remote_project"
+  | "remote_ahead";
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readRemoteStatusMessage(value: unknown, fallback: string): string {
+  if (!isObjectRecord(value)) {
+    return fallback;
+  }
+
+  const error = value.error;
+
+  if (isObjectRecord(error) && typeof error.message === "string") {
+    return error.message;
+  }
+
+  return fallback;
+}
+
+function normalizeRemoteDeployStatus(value: unknown): RemoteDeployStatusView | null {
+  if (!isObjectRecord(value) || value.ok !== true) {
+    return null;
+  }
+
+  const activeSource = value.active_source === "bundle" ? "bundle" : "project";
+  const bundle = isObjectRecord(value.bundle) ? value.bundle : null;
+
+  return {
+    ok: true,
+    active_source: activeSource,
+    project_root: typeof value.project_root === "string" ? value.project_root : null,
+    bundle_path: typeof value.bundle_path === "string" ? value.bundle_path : null,
+    bundle: bundle
+      ? {
+          bundle_id: typeof bundle.bundle_id === "string" ? bundle.bundle_id : "",
+          created_at: typeof bundle.created_at === "string" ? bundle.created_at : "",
+          activated_at: typeof bundle.activated_at === "string" ? bundle.activated_at : null,
+          project_id: typeof bundle.project_id === "string" ? bundle.project_id : "",
+          project_name: typeof bundle.project_name === "string" ? bundle.project_name : "",
+          prompt_count: typeof bundle.prompt_count === "number" ? bundle.prompt_count : 0,
+          prompts: Array.isArray(bundle.prompts)
+            ? bundle.prompts
+                .filter(isObjectRecord)
+                .map((prompt) => ({
+                  slug: typeof prompt.slug === "string" ? prompt.slug : "",
+                  published_version:
+                    typeof prompt.published_version === "number" ? prompt.published_version : 0,
+                  labels: isObjectRecord(prompt.labels)
+                    ? Object.fromEntries(
+                        Object.entries(prompt.labels).filter((entry): entry is [string, number] => typeof entry[1] === "number")
+                      )
+                    : {}
+                }))
+                .filter((prompt) => prompt.slug)
+            : []
+        }
+      : null
+  };
+}
+
+async function loadRemoteDeployState(
+  body: ReleaseStatusBody | undefined,
+  options: Pick<StudioServerOptions, "fetchImplementation">
+): Promise<Omit<ReleaseRemoteState, "project_matches">> {
+  const remoteRuntimeUrl = body?.remote_runtime_url?.trim();
+  const deployToken = body?.deploy_token?.trim();
+
+  if (!remoteRuntimeUrl || !deployToken) {
+    return {
+      checked: false,
+      error: null,
+      active_source: null,
+      project_root: null,
+      bundle_path: null,
+      bundle: null
+    };
+  }
+
+  try {
+    const normalizedRemoteRuntimeUrl = normalizeRuntimeUrl(remoteRuntimeUrl);
+    const response = await options.fetchImplementation(`${normalizedRemoteRuntimeUrl}/internal/deploy/status`, {
+      method: "GET",
+      headers: {
+        "Authorization": `Bearer ${deployToken}`
+      }
+    });
+    const responseBody = (await response.json().catch(() => null)) as unknown;
+
+    if (!response.ok) {
+      return {
+        checked: true,
+        error: readRemoteStatusMessage(
+          responseBody,
+          `Remote deploy status failed with status ${response.status}.`
+        ),
+        active_source: null,
+        project_root: null,
+        bundle_path: null,
+        bundle: null
+      };
+    }
+
+    const remoteStatus = normalizeRemoteDeployStatus(responseBody);
+
+    if (!remoteStatus) {
+      return {
+        checked: true,
+        error: "Remote deploy status response was not recognized.",
+        active_source: null,
+        project_root: null,
+        bundle_path: null,
+        bundle: null
+      };
+    }
+
+    return {
+      checked: true,
+      error: null,
+      active_source: remoteStatus.active_source,
+      project_root: remoteStatus.project_root,
+      bundle_path: remoteStatus.bundle_path,
+      bundle: remoteStatus.bundle
+    };
+  } catch (error) {
+    return {
+      checked: true,
+      error: error instanceof Error ? error.message : "Unknown remote deploy status error.",
+      active_source: null,
+      project_root: null,
+      bundle_path: null,
+      bundle: null
+    };
+  }
+}
+
+function getRemotePromptVersion(
+  bundle: RuntimeBundleSummaryView | null,
+  slug: string
+): number | null {
+  const remotePrompt = bundle?.prompts.find((prompt) => prompt.slug === slug);
+
+  if (!remotePrompt) {
+    return null;
+  }
+
+  return remotePrompt.labels.production ?? remotePrompt.published_version;
+}
+
+function getPromptReleaseState(input: {
+  latestVersion: number;
+  localPublishedVersion: number;
+  remote: ReleaseRemoteState;
+  remoteActiveVersion: number | null;
+  localVersionNumbers: Set<number>;
+}): ReleaseStateKind {
+  if (!input.remote.checked || input.remote.error) {
+    return "remote_unknown";
+  }
+
+  if (!input.remote.bundle) {
+    return "not_deployed";
+  }
+
+  if (input.remote.project_matches === false) {
+    return "wrong_remote_project";
+  }
+
+  if (input.remoteActiveVersion === null) {
+    return "ready_to_deploy";
+  }
+
+  if (!input.localVersionNumbers.has(input.remoteActiveVersion)) {
+    return "remote_ahead";
+  }
+
+  if (input.localPublishedVersion !== input.remoteActiveVersion) {
+    return "ready_to_deploy";
+  }
+
+  if (input.latestVersion > input.localPublishedVersion) {
+    return "draft_newer";
+  }
+
+  return "live";
+}
+
+function createLocalBundleSummary(bundle: RuntimeBundle) {
+  return {
+    bundle_id: bundle.bundle_id,
+    created_at: bundle.created_at,
+    project_id: bundle.project.project_id,
+    project_name: bundle.project.project_name,
+    prompt_count: bundle.prompts.length
+  };
+}
+
+async function createReleaseStatusView(
+  project: LoadedProject,
+  remoteStateInput: Omit<ReleaseRemoteState, "project_matches">
+) {
+  const localBundle = buildRuntimeBundle(project);
+  const remoteState: ReleaseRemoteState = {
+    ...remoteStateInput,
+    project_matches: remoteStateInput.bundle
+      ? remoteStateInput.bundle.project_id === project.config.project_id
+      : null
+  };
+
+  return {
+    ok: true,
+    project: {
+      project_id: project.config.project_id,
+      project_name: project.config.project_name,
+      root_path: project.rootPath
+    },
+    local_bundle: createLocalBundleSummary(localBundle),
+    remote: remoteState,
+    prompts: [...project.prompts.values()]
+      .sort((left, right) => left.slug.localeCompare(right.slug))
+      .map((prompt) => {
+        const versions = getPromptVersions(prompt);
+        const latestVersion = versions[0]?.version ?? prompt.release.published_version;
+        const localPublishedVersion = prompt.release.published_version;
+        const remoteActiveVersion = remoteState.project_matches === false
+          ? null
+          : getRemotePromptVersion(remoteState.bundle, prompt.slug);
+        const localVersionNumbers = new Set(versions.map((version) => version.version));
+        const state = getPromptReleaseState({
+          latestVersion,
+          localPublishedVersion,
+          remote: remoteState,
+          remoteActiveVersion,
+          localVersionNumbers
+        });
+        const publishedPromptVersion = prompt.versions.get(localPublishedVersion);
+
+        return {
+          slug: prompt.slug,
+          name: publishedPromptVersion?.name ?? versions[0]?.name ?? prompt.slug,
+          latest_version: latestVersion,
+          local_published_version: localPublishedVersion,
+          labels: getPromptReleaseLabels(prompt),
+          remote_active_version: remoteActiveVersion,
+          state,
+          latest_is_unpublished: latestVersion > localPublishedVersion,
+          pending_deploy:
+            remoteState.checked
+            && !remoteState.error
+            && remoteState.project_matches !== false
+            && remoteActiveVersion !== localPublishedVersion
+        };
+      })
+  };
 }
 
 export interface CreateStudioServerAppOptions {
@@ -616,6 +929,21 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
       const responseBody = (await response.json().catch(() => null)) as unknown;
 
       return reply.code(response.status).send(responseBody);
+    }
+  );
+
+  app.post<{ Body: ReleaseStatusBody | undefined }>(
+    "/api/release/status",
+    {
+      schema: {
+        body: releaseStatusBodySchema
+      }
+    },
+    async (request, reply) => {
+      const project = await readCurrentProject(studioOptions.state);
+      const remoteState = await loadRemoteDeployState(request.body, studioOptions);
+
+      return reply.send(await createReleaseStatusView(project, remoteState));
     }
   );
 

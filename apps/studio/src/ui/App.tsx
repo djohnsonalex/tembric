@@ -10,6 +10,7 @@ import {
   createProject,
   deployProject,
   getRemoteDeployStatus,
+  getReleaseStatus,
   getProject,
   getPrompt,
   getRuntimeStatus,
@@ -28,6 +29,9 @@ import type {
   PromptVersion,
   ProjectView,
   ProviderName,
+  ReleasePromptState,
+  ReleaseStateKind,
+  ReleaseStatus,
   RemoteDeployStatus,
   RuntimeDeployResponse,
   RuntimeStatus,
@@ -134,6 +138,44 @@ function getEndpoint(runtimeUrl: string | undefined, slug: string | undefined): 
   return `${runtimeUrl.replace(/\/$/, "")}/v1/prompts/${slug}/run`;
 }
 
+function formatVersion(version: number | null | undefined): string {
+  return typeof version === "number" && version > 0 ? `v${version}` : "Unknown";
+}
+
+function getReleaseStateLabel(state: ReleaseStateKind): string {
+  switch (state) {
+    case "live":
+      return "Live";
+    case "draft_newer":
+      return "Draft newer";
+    case "ready_to_deploy":
+      return "Ready to deploy";
+    case "not_deployed":
+      return "Not deployed";
+    case "remote_unknown":
+      return "Remote unknown";
+    case "wrong_remote_project":
+      return "Wrong remote project";
+    case "remote_ahead":
+      return "Remote ahead";
+  }
+}
+
+function getReleaseStateTone(state: ReleaseStateKind): "neutral" | "success" | "warning" | "danger" {
+  switch (state) {
+    case "live":
+      return "success";
+    case "ready_to_deploy":
+    case "draft_newer":
+    case "not_deployed":
+    case "remote_unknown":
+      return "warning";
+    case "wrong_remote_project":
+    case "remote_ahead":
+      return "danger";
+  }
+}
+
 function slugifyProjectName(name: string): string {
   return name
     .trim()
@@ -199,6 +241,10 @@ function Badge({ tone = "neutral", children }: { tone?: "neutral" | "success" | 
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
+function ReleaseStateBadge({ state }: { state: ReleaseStateKind }) {
+  return <Badge tone={getReleaseStateTone(state)}>{getReleaseStateLabel(state)}</Badge>;
+}
+
 function Button({
   variant = "secondary",
   ...props
@@ -215,6 +261,7 @@ export function App() {
   const [deployToken, setDeployToken] = useState("");
   const [deployResult, setDeployResult] = useState<RuntimeDeployResponse | null>(null);
   const [remoteDeployStatus, setRemoteDeployStatus] = useState<RemoteDeployStatus | null>(null);
+  const [releaseStatus, setReleaseStatus] = useState<ReleaseStatus | null>(null);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<PromptDetail | null>(null);
   const [draft, setDraft] = useState<PromptDraft>(cloneDraft(defaultDraft));
@@ -244,6 +291,14 @@ export function App() {
     setRemoteRuntimeUrl(project?.config.remote_runtime_url ?? "");
     setDeployResult(null);
     setRemoteDeployStatus(null);
+    setReleaseStatus(null);
+    if (project) {
+      void refreshReleaseStatus({
+        remoteRuntimeUrl: project.config.remote_runtime_url ?? "",
+        deployToken,
+        allowWithoutProject: true
+      });
+    }
   }, [project?.root_path, project?.config.remote_runtime_url]);
 
   useEffect(() => {
@@ -255,6 +310,10 @@ export function App() {
   const selectedPromptSummary = useMemo(
     () => project?.prompts.find((summary) => summary.slug === selectedSlug),
     [project, selectedSlug]
+  );
+  const selectedReleaseState = useMemo(
+    () => releaseStatus?.prompts.find((state) => state.slug === (selectedSlug === "__new__" ? draft.slug : selectedSlug ?? draft.slug)),
+    [releaseStatus, selectedSlug, draft.slug]
   );
   const endpoint = getEndpoint(
     runtimeStatus?.runtime_url ?? status?.runtime_url,
@@ -319,6 +378,27 @@ export function App() {
 
     if (nextRuntimeStatus) {
       setRuntimeStatus(nextRuntimeStatus);
+    }
+  }
+
+  async function refreshReleaseStatus(input: {
+    remoteRuntimeUrl?: string | undefined;
+    deployToken?: string | undefined;
+    allowWithoutProject?: boolean | undefined;
+  } = {}) {
+    if (!project && !input.allowWithoutProject) {
+      setReleaseStatus(null);
+      return;
+    }
+
+    try {
+      const nextReleaseStatus = await getReleaseStatus({
+        remoteRuntimeUrl: input.remoteRuntimeUrl ?? remoteRuntimeUrl,
+        deployToken: input.deployToken ?? deployToken
+      });
+      setReleaseStatus(nextReleaseStatus);
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : "Unknown release status error.");
     }
   }
 
@@ -420,6 +500,7 @@ export function App() {
       setSelectedSlug(nextPrompt.slug);
       setDraft(nextDraft);
       await refreshProject();
+      await refreshReleaseStatus({ allowWithoutProject: true });
     }
   }
 
@@ -436,6 +517,7 @@ export function App() {
     if (nextPrompt) {
       setPrompt(nextPrompt);
       await refreshProject();
+      await refreshReleaseStatus({ allowWithoutProject: true });
     }
   }
 
@@ -465,6 +547,7 @@ export function App() {
         bundle: result.bundle
       });
       await refreshProject();
+      await refreshReleaseStatus({ remoteRuntimeUrl, deployToken, allowWithoutProject: true });
     }
   }
 
@@ -476,6 +559,7 @@ export function App() {
 
     if (nextStatus) {
       setRemoteDeployStatus(nextStatus);
+      await refreshReleaseStatus({ remoteRuntimeUrl, deployToken, allowWithoutProject: true });
     }
   }
 
@@ -499,7 +583,7 @@ export function App() {
         <nav className="nav-group">
           <button className={view === "home" ? "nav-item active" : "nav-item"} onClick={() => setView("home")}>Project home</button>
           <button className={view === "project" ? "nav-item active" : "nav-item"} onClick={() => setView("project")}>Workspace</button>
-          <button className={view === "runtime" ? "nav-item active" : "nav-item"} onClick={() => { setView("runtime"); void refreshRuntimeStatus(); }}>Runtime</button>
+          <button className={view === "runtime" ? "nav-item active" : "nav-item"} onClick={() => { setView("runtime"); void refreshRuntimeStatus(); }}>Release & runtime</button>
           <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => { setView("settings"); void refreshRuntimeStatus(); }}>Settings</button>
         </nav>
         <div className="sidebar-section">
@@ -553,6 +637,7 @@ export function App() {
             draft={draft}
             prompt={prompt}
             selectedPromptSummary={selectedPromptSummary}
+            selectedReleaseState={selectedReleaseState}
             schemaText={schemaText}
             outputSchemaText={outputSchemaText}
             hasUnsupportedTemperature={hasUnsupportedTemperature}
@@ -587,6 +672,7 @@ export function App() {
         {view === "versions" && (
           <VersionsView
             prompt={prompt}
+            releaseState={selectedReleaseState}
             onLoadVersion={(version) => {
               seedDraftFromVersion(version);
               setView("editor");
@@ -602,11 +688,15 @@ export function App() {
             deployToken={deployToken}
             deployResult={deployResult}
             remoteDeployStatus={remoteDeployStatus}
+            releaseStatus={releaseStatus}
             selectedSlug={draft.slug}
             endpoint={endpoint}
             onRemoteRuntimeUrlChange={setRemoteRuntimeUrl}
             onDeployTokenChange={setDeployToken}
-            onRefresh={() => void refreshRuntimeStatus()}
+            onRefresh={() => {
+              void refreshRuntimeStatus();
+              void refreshReleaseStatus({ remoteRuntimeUrl, deployToken, allowWithoutProject: true });
+            }}
             onDeploy={() => void handleDeployProject()}
             onCheckRemote={() => void handleCheckRemoteDeployStatus()}
           />
@@ -633,13 +723,26 @@ export function App() {
             <>
               <strong>{draft.name}</strong>
               <code>{draft.slug}</code>
-              {prompt ? <Badge tone="success">Published v{prompt.published_version}</Badge> : <Badge tone="warning">Draft</Badge>}
+              {prompt ? <Badge tone="success">Published {formatVersion(prompt.published_version)}</Badge> : <Badge tone="warning">Draft</Badge>}
             </>
           ) : (
             <>
               <strong>No prompt yet</strong>
               <span className="muted small">Create or open a project to start authoring.</span>
             </>
+          )}
+        </div>
+        <div className="rail-card">
+          <span className="label">Release</span>
+          {selectedReleaseState ? (
+            <>
+              <div className="mini-kv"><span>Latest saved</span><strong>{formatVersion(selectedReleaseState.latest_version)}</strong></div>
+              <div className="mini-kv"><span>Local production</span><strong>{formatVersion(selectedReleaseState.local_published_version)}</strong></div>
+              <div className="mini-kv"><span>Remote active</span><strong>{formatVersion(selectedReleaseState.remote_active_version)}</strong></div>
+              <ReleaseStateBadge state={selectedReleaseState.state} />
+            </>
+          ) : (
+            <span className="muted small">Save and publish a prompt to track release state.</span>
           )}
         </div>
         <div className="rail-card">
@@ -871,6 +974,7 @@ function EditorView({
   draft,
   prompt,
   selectedPromptSummary,
+  selectedReleaseState,
   schemaText,
   outputSchemaText,
   hasUnsupportedTemperature,
@@ -886,6 +990,7 @@ function EditorView({
   draft: PromptDraft;
   prompt: PromptDetail | null;
   selectedPromptSummary: PromptSummary | undefined;
+  selectedReleaseState: ReleasePromptState | undefined;
   schemaText: string;
   outputSchemaText: string;
   hasUnsupportedTemperature: boolean;
@@ -1022,11 +1127,26 @@ function EditorView({
             />
           </label>
           <div className="divider" />
+          <h2>Release</h2>
+          {selectedReleaseState ? (
+            <div className="release-mini">
+              <div className="mini-kv"><span>Latest saved</span><strong>{formatVersion(selectedReleaseState.latest_version)}</strong></div>
+              <div className="mini-kv"><span>Local production</span><strong>{formatVersion(selectedReleaseState.local_published_version)}</strong></div>
+              <div className="mini-kv"><span>Remote active</span><strong>{formatVersion(selectedReleaseState.remote_active_version)}</strong></div>
+              <ReleaseStateBadge state={selectedReleaseState.state} />
+            </div>
+          ) : (
+            <p className="muted small">Save the first version to create release state.</p>
+          )}
+          <div className="divider" />
           <h2>Versions</h2>
           {prompt?.versions.map((version) => (
             <button className="version-row" key={version.id} onClick={() => onLoadVersion(version)}>
               <strong>v{version.version}</strong>
-              {version.version === prompt.published_version && <Badge tone="success">Published</Badge>}
+              <span className="version-badges">
+                {version.version === prompt.published_version && <Badge tone="success">Local production</Badge>}
+                {selectedReleaseState?.remote_active_version === version.version && <Badge tone="neutral">Remote active</Badge>}
+              </span>
             </button>
           )) ?? <p className="muted small">Save the first version to publish this prompt.</p>}
           {selectedPromptSummary && (
@@ -1119,10 +1239,12 @@ function PlaygroundView({
 
 function VersionsView({
   prompt,
+  releaseState,
   onLoadVersion,
   onPublish
 }: {
   prompt: PromptDetail | null;
+  releaseState: ReleasePromptState | undefined;
   onLoadVersion: (version: PromptVersion) => void;
   onPublish: (version: PromptVersion) => void;
 }) {
@@ -1135,6 +1257,23 @@ function VersionsView({
           <p>Versions are immutable. Publishing updates the release pointer.</p>
         </div>
       </header>
+      {releaseState && (
+        <div className="panel release-overview">
+          <div>
+            <span className="label">Latest saved</span>
+            <strong>{formatVersion(releaseState.latest_version)}</strong>
+          </div>
+          <div>
+            <span className="label">Local production</span>
+            <strong>{formatVersion(releaseState.local_published_version)}</strong>
+          </div>
+          <div>
+            <span className="label">Remote active</span>
+            <strong>{formatVersion(releaseState.remote_active_version)}</strong>
+          </div>
+          <ReleaseStateBadge state={releaseState.state} />
+        </div>
+      )}
       <div className="panel">
         {prompt?.versions.map((version) => (
           <div className="version-card" key={version.id}>
@@ -1144,14 +1283,77 @@ function VersionsView({
               <code>{version.id}</code>
             </div>
             <div className="button-row">
-              {version.version === prompt.published_version && <Badge tone="success">Published</Badge>}
+              {version.version === prompt.published_version && <Badge tone="success">Local production</Badge>}
+              {releaseState?.remote_active_version === version.version && <Badge tone="neutral">Remote active</Badge>}
               <Button onClick={() => onLoadVersion(version)}>Load in editor</Button>
-              <Button variant="primary" onClick={() => onPublish(version)}>Publish</Button>
+              {version.version !== prompt.published_version && (
+                <Button variant="primary" onClick={() => onPublish(version)}>
+                  {version.version < prompt.published_version ? `Rollback to v${version.version}` : `Publish v${version.version}`}
+                </Button>
+              )}
             </div>
           </div>
         )) ?? <p className="muted">Select a prompt to inspect versions.</p>}
       </div>
     </section>
+  );
+}
+
+function ReleasePromptTable({ releaseStatus }: { releaseStatus: ReleaseStatus | null }) {
+  const bundleMatches = Boolean(
+    releaseStatus?.remote.bundle
+    && releaseStatus.remote.bundle.bundle_id === releaseStatus.local_bundle.bundle_id
+  );
+
+  return (
+    <div className="panel release-panel">
+      <div className="panel-heading">
+        <div>
+          <h2>Prompt release state</h2>
+          <p className="muted">Saved, local production, and deployed active versions.</p>
+        </div>
+        <div className="button-row">
+          {releaseStatus?.remote.checked ? <Badge tone="success">Remote checked</Badge> : <Badge tone="warning">Remote unknown</Badge>}
+          {bundleMatches && <Badge tone="success">Bundle live</Badge>}
+        </div>
+      </div>
+      {releaseStatus?.remote.error && <div className="notice warning">{releaseStatus.remote.error}</div>}
+      {releaseStatus?.remote.project_matches === false && (
+        <div className="notice warning">Remote runtime is serving a different project.</div>
+      )}
+      {releaseStatus?.prompts.length ? (
+        <div className="release-table">
+          <div className="release-row release-row-header">
+            <span>Prompt</span>
+            <span>Latest saved</span>
+            <span>Local production</span>
+            <span>Remote active</span>
+            <span>State</span>
+          </div>
+          {releaseStatus.prompts.map((prompt) => (
+            <div className="release-row" key={prompt.slug}>
+              <span className="release-prompt-cell">
+                <strong>{prompt.name}</strong>
+                <code>{prompt.slug}</code>
+              </span>
+              <strong>{formatVersion(prompt.latest_version)}</strong>
+              <strong>{formatVersion(prompt.local_published_version)}</strong>
+              <strong>{formatVersion(prompt.remote_active_version)}</strong>
+              <span className="release-state-cell">
+                <ReleaseStateBadge state={prompt.state} />
+                {prompt.latest_is_unpublished && <Badge tone="warning">Unpublished draft</Badge>}
+                {prompt.pending_deploy && <Badge tone="warning">Deploy pending</Badge>}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="empty-state">
+          <h3>No release state yet</h3>
+          <p>Create and publish a prompt before deploying a runtime bundle.</p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1162,6 +1364,7 @@ function RuntimeView({
   deployToken,
   deployResult,
   remoteDeployStatus,
+  releaseStatus,
   selectedSlug,
   endpoint,
   onRemoteRuntimeUrlChange,
@@ -1176,6 +1379,7 @@ function RuntimeView({
   deployToken: string;
   deployResult: RuntimeDeployResponse | null;
   remoteDeployStatus: RemoteDeployStatus | null;
+  releaseStatus: ReleaseStatus | null;
   selectedSlug: string | null;
   endpoint: string;
   onRemoteRuntimeUrlChange: (value: string) => void;
@@ -1198,18 +1402,19 @@ function RuntimeView({
   body: JSON.stringify({ variables: { input_text: "Hello" } })
 });`;
   const canDeploy = Boolean(project && remoteRuntimeUrl.trim() && deployToken.trim());
-  const activeRemoteBundle = remoteDeployStatus?.bundle ?? deployResult?.bundle ?? null;
+  const activeRemoteBundle = releaseStatus?.remote.bundle ?? remoteDeployStatus?.bundle ?? deployResult?.bundle ?? null;
 
   return (
     <section className="screen">
       <header className="page-header">
         <div>
-          <p className="eyebrow">Runtime</p>
-          <h1>Runtime and deploy</h1>
-          <p>The public runtime shape stays the same locally and when deployed. Deploy sends the current published project state as a validated bundle.</p>
+          <p className="eyebrow">Release & runtime</p>
+          <h1>Release control</h1>
+          <p>Compare saved versions, local production labels, and the remote runtime bundle before deploying.</p>
         </div>
         <Button onClick={onRefresh}>Refresh</Button>
       </header>
+      <ReleasePromptTable releaseStatus={releaseStatus} />
       <div className="grid two">
         <div className="panel">
           <h2>Status</h2>

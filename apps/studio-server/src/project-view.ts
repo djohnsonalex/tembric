@@ -10,6 +10,7 @@ export interface PromptSummaryView {
   slug: string;
   name: string;
   published_version: number;
+  labels: Record<string, number>;
   latest_version: number;
   version_count: number;
   provider: string;
@@ -25,6 +26,7 @@ export interface ProjectView {
 export interface PromptDetailView {
   slug: string;
   published_version: number;
+  labels: Record<string, number>;
   versions: PromptVersion[];
 }
 
@@ -34,6 +36,13 @@ export function createPromptVersionId(slug: string, version: number): string {
 
 export function getPromptVersions(prompt: LoadedPrompt): PromptVersion[] {
   return [...prompt.versions.values()].sort((left, right) => right.version - left.version);
+}
+
+export function getPromptReleaseLabels(prompt: LoadedPrompt): Record<string, number> {
+  return {
+    ...(prompt.release.labels ?? {}),
+    production: prompt.release.published_version
+  };
 }
 
 export function getNextPromptVersionNumber(prompt: LoadedPrompt | undefined): number {
@@ -56,6 +65,7 @@ export function serializePrompt(prompt: LoadedPrompt): PromptDetailView {
   return {
     slug: prompt.slug,
     published_version: prompt.release.published_version,
+    labels: getPromptReleaseLabels(prompt),
     versions: getPromptVersions(prompt)
   };
 }
@@ -71,6 +81,7 @@ export function serializeProject(project: LoadedProject): ProjectView {
         slug: prompt.slug,
         name: publishedVersion?.name ?? latestVersion?.name ?? prompt.slug,
         published_version: prompt.release.published_version,
+        labels: getPromptReleaseLabels(prompt),
         latest_version: latestVersion?.version ?? prompt.release.published_version,
         version_count: versions.length,
         provider: publishedVersion?.model_config.target.provider ?? latestVersion?.model_config.target.provider ?? "unknown",

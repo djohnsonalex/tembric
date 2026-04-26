@@ -27,6 +27,7 @@ export interface PromptSummary {
   slug: string;
   name: string;
   published_version: number;
+  labels: Record<string, number>;
   latest_version: number;
   version_count: number;
   provider: string;
@@ -54,6 +55,7 @@ export interface StudioStatus {
 export interface PromptDetail {
   slug: string;
   published_version: number;
+  labels: Record<string, number>;
   versions: PromptVersion[];
 }
 
@@ -95,6 +97,53 @@ export interface RemoteDeployStatus {
   project_root: string | null;
   bundle_path: string | null;
   bundle: RuntimeBundleSummary | null;
+}
+
+export type ReleaseStateKind =
+  | "live"
+  | "draft_newer"
+  | "ready_to_deploy"
+  | "not_deployed"
+  | "remote_unknown"
+  | "wrong_remote_project"
+  | "remote_ahead";
+
+export interface ReleasePromptState {
+  slug: string;
+  name: string;
+  latest_version: number;
+  local_published_version: number;
+  labels: Record<string, number>;
+  remote_active_version: number | null;
+  state: ReleaseStateKind;
+  latest_is_unpublished: boolean;
+  pending_deploy: boolean;
+}
+
+export interface ReleaseStatus {
+  ok: boolean;
+  project: {
+    project_id: string;
+    project_name: string;
+    root_path: string;
+  };
+  local_bundle: {
+    bundle_id: string;
+    created_at: string;
+    project_id: string;
+    project_name: string;
+    prompt_count: number;
+  };
+  remote: {
+    checked: boolean;
+    error: string | null;
+    active_source: "project" | "bundle" | null;
+    project_root: string | null;
+    bundle_path: string | null;
+    bundle: RuntimeBundleSummary | null;
+    project_matches: boolean | null;
+  };
+  prompts: ReleasePromptState[];
 }
 
 export interface PlaygroundResult {

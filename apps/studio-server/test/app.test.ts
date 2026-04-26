@@ -144,6 +144,32 @@ function createRuntimeFetch() {
   };
 }
 
+function createPromptDraft(input: { name?: string; userTemplate?: string } = {}) {
+  return {
+    slug: "example-prompt",
+    name: input.name ?? "Example prompt",
+    system_prompt: "You are a concise assistant.",
+    user_template: input.userTemplate ?? "Summarize this:\n\n{{input_text}}",
+    variables_schema: {
+      type: "object",
+      properties: {
+        input_text: {
+          type: "string"
+        }
+      },
+      required: ["input_text"]
+    },
+    model_config: {
+      target: {
+        kind: "direct",
+        provider: "openai"
+      },
+      model: "gpt-5-mini"
+    },
+    output_schema: null
+  };
+}
+
 describe("studio server app", () => {
   const tempRoots: string[] = [];
 
@@ -193,29 +219,7 @@ describe("studio server app", () => {
         method: "POST",
         url: "/api/prompts/example-prompt/versions",
         payload: {
-          prompt: {
-            slug: "example-prompt",
-            name: "Example prompt",
-            system_prompt: "You are a concise assistant.",
-            user_template: "Summarize this:\n\n{{input_text}}",
-            variables_schema: {
-              type: "object",
-              properties: {
-                input_text: {
-                  type: "string"
-                }
-              },
-              required: ["input_text"]
-            },
-            model_config: {
-              target: {
-                kind: "direct",
-                provider: "openai"
-              },
-              model: "gpt-5-mini"
-            },
-            output_schema: null
-          }
+          prompt: createPromptDraft()
         }
       });
 
@@ -246,29 +250,7 @@ describe("studio server app", () => {
         method: "POST",
         url: "/api/playground/run",
         payload: {
-          prompt: {
-            slug: "example-prompt",
-            name: "Example prompt",
-            system_prompt: "You are a concise assistant.",
-            user_template: "Summarize this:\n\n{{input_text}}",
-            variables_schema: {
-              type: "object",
-              properties: {
-                input_text: {
-                  type: "string"
-                }
-              },
-              required: ["input_text"]
-            },
-            model_config: {
-              target: {
-                kind: "direct",
-                provider: "openai"
-              },
-              model: "gpt-5-mini"
-            },
-            output_schema: null
-          },
+          prompt: createPromptDraft(),
           variables: {
             input_text: "Users are confused by onboarding."
           }
@@ -327,6 +309,141 @@ describe("studio server app", () => {
         }
       });
       expect(runtimeFetch.getStatusAuthorization()).toBe("Bearer deploy-secret");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("compares latest, local published, and remote active release state", async () => {
+    const runtimeFetch = createRuntimeFetch();
+    const initialRoot = await mkdtemp(path.join(tmpdir(), "tembric-release-state-"));
+    tempRoots.push(initialRoot);
+
+    const app = createApp({
+      state: createStudioServerState(),
+      fetchImplementation: runtimeFetch.fetchImplementation,
+      runtimeBaseUrl: "http://127.0.0.1:3000"
+    });
+
+    try {
+      await app.inject({
+        method: "POST",
+        url: "/api/projects/create",
+        payload: {
+          parent_directory: initialRoot,
+          project_name: "Release State"
+        }
+      });
+
+      await app.inject({
+        method: "POST",
+        url: "/api/prompts/example-prompt/versions",
+        payload: {
+          prompt: createPromptDraft()
+        }
+      });
+
+      await app.inject({
+        method: "POST",
+        url: "/api/deploy",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test",
+          deploy_token: "deploy-secret"
+        }
+      });
+
+      const liveStatusResponse = await app.inject({
+        method: "POST",
+        url: "/api/release/status",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test",
+          deploy_token: "deploy-secret"
+        }
+      });
+
+      expect(liveStatusResponse.statusCode).toBe(200);
+      expect(liveStatusResponse.json()).toMatchObject({
+        project: {
+          project_id: "release-state"
+        },
+        remote: {
+          checked: true,
+          project_matches: true
+        },
+        prompts: [
+          {
+            slug: "example-prompt",
+            latest_version: 1,
+            local_published_version: 1,
+            remote_active_version: 1,
+            state: "live",
+            pending_deploy: false
+          }
+        ]
+      });
+
+      await app.inject({
+        method: "POST",
+        url: "/api/prompts/example-prompt/versions",
+        payload: {
+          prompt: createPromptDraft({
+            name: "Example prompt v2",
+            userTemplate: "Summarize and extract risks:\n\n{{input_text}}"
+          }),
+          publish: false
+        }
+      });
+
+      const draftNewerStatusResponse = await app.inject({
+        method: "POST",
+        url: "/api/release/status",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test",
+          deploy_token: "deploy-secret"
+        }
+      });
+
+      expect(draftNewerStatusResponse.json()).toMatchObject({
+        prompts: [
+          {
+            latest_version: 2,
+            local_published_version: 1,
+            remote_active_version: 1,
+            state: "draft_newer",
+            latest_is_unpublished: true,
+            pending_deploy: false
+          }
+        ]
+      });
+
+      await app.inject({
+        method: "POST",
+        url: "/api/prompts/example-prompt/publish",
+        payload: {
+          version: 2
+        }
+      });
+
+      const pendingDeployStatusResponse = await app.inject({
+        method: "POST",
+        url: "/api/release/status",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test",
+          deploy_token: "deploy-secret"
+        }
+      });
+
+      expect(pendingDeployStatusResponse.json()).toMatchObject({
+        prompts: [
+          {
+            latest_version: 2,
+            local_published_version: 2,
+            remote_active_version: 1,
+            state: "ready_to_deploy",
+            pending_deploy: true
+          }
+        ]
+      });
     } finally {
       await app.close();
     }

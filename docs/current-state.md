@@ -12,7 +12,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Current Implementation Status
 
-Tembric now has a working runtime-first Phase 1 slice, the first Phase 2 local studio baseline, and the first Phase 3 deploy-bundle path.
+Tembric now has a working runtime-first Phase 1 slice, the first Phase 2 local studio baseline, the first Phase 3 deploy-bundle path, and an initial release-control surface for comparing local published state with the deployed active bundle.
 
 Implemented:
 
@@ -71,6 +71,7 @@ Studio-server behavior currently implemented:
 - proxy playground runs to the runtime internal draft endpoint
 - build and proxy deploy bundles to a remote runtime
 - proxy remote deploy status checks
+- compute normalized release status comparing latest saved versions, local production labels, and the remote active bundle
 - report local runtime health and provider key env-var status
 
 Studio UI behavior currently implemented:
@@ -79,8 +80,9 @@ Studio UI behavior currently implemented:
 - project workspace with prompt list
 - prompt editor for metadata, system prompt, user template, schemas, and model config
 - playground with schema-derived variable inputs and raw JSON fallback
-- versions view with load and publish actions
-- runtime view with local endpoint snippet, remote runtime URL, deploy token entry, deploy action, remote status check, and active bundle summary
+- versions view with load, publish, rollback, local-production, and remote-active release badges
+- release/runtime view with local endpoint snippet, remote runtime URL, deploy token entry, deploy action, remote status check, active bundle summary, and a release-state table across latest saved, local production, and remote active versions
+- context rail release summary for the selected prompt
 - settings view with project and provider-key status
 
 ## Verification Status
@@ -90,6 +92,12 @@ Verified locally in this repo:
 - `pnpm build`
 - `pnpm typecheck`
 - `pnpm test`
+
+Also verified for the release-control slice:
+
+- `pnpm --filter @tembric/studio-server run typecheck`
+- `pnpm --filter @tembric/studio run typecheck`
+- `pnpm --filter @tembric/studio-server run test`
 
 Note: `pnpm build` completed under Node.js 22.11.0, but Vite emitted a warning that it prefers Node.js 20.19+ or 22.12+.
 
@@ -140,17 +148,17 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 
 The strongest next tasks are:
 
-1. Make prompt release state more obvious.
-   Show saved version, release labels, locally published version, deployed active version, last deploy status, and rollback path so Tembric feels like a prompt control surface rather than only an editor.
-
-2. Document self-host runtime deployment.
+1. Document self-host runtime deployment.
    Add the expected env vars, bundle persistence path, deploy token behavior, and basic Railway/Fly/Render/VPS guidance.
 
-3. Improve app integration.
+2. Improve app integration.
    Add copy-paste examples for generic fetch, Supabase Edge Functions, and Swift against the stable runtime endpoint. Add the JS SDK after the endpoint/deploy story is stable.
 
-4. Improve the studio editor UX.
-   Split the current single-file React UI into focused components, add dirty-state navigation protection, and replace raw variables editing with a simple variable builder.
+3. Improve the release-control UI and studio editor UX.
+   Split the current single-file React UI into focused components, add dirty-state navigation protection, replace raw variables editing with a simple variable builder, and refine last-deploy status persistence beyond the current in-session/remote bundle state.
+
+4. Expand release labels beyond the default production label only when needed.
+   The current release-control surface compares latest saved, local production, and remote active production state. Broader label workflows should wait until a concrete V1 use case needs them.
 
 5. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
    The capability registry and planner now exist, but only OpenAI can actually execute requests. Provider breadth should follow the release/runtime loop unless a specific integration demo requires it.

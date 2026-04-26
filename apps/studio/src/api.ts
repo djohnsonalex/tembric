@@ -4,6 +4,7 @@ import type {
   PromptDetail,
   PromptDraft,
   ProjectView,
+  ReleaseStatus,
   RemoteDeployStatus,
   RuntimeDeployResponse,
   RuntimeStatus,
@@ -184,6 +185,28 @@ export async function getRemoteDeployStatus(input: {
       body: JSON.stringify({
         remote_runtime_url: input.remoteRuntimeUrl,
         deploy_token: input.deployToken
+      })
+    })
+  );
+}
+
+export async function getReleaseStatus(input: {
+  remoteRuntimeUrl?: string | undefined;
+  deployToken?: string | undefined;
+} = {}): Promise<ReleaseStatus> {
+  return parseJson(
+    await fetch("/api/release/status", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        ...(input.remoteRuntimeUrl?.trim()
+          ? { remote_runtime_url: input.remoteRuntimeUrl }
+          : {}),
+        ...(input.deployToken?.trim()
+          ? { deploy_token: input.deployToken }
+          : {})
       })
     })
   );
