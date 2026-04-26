@@ -89,7 +89,7 @@ describe("studio server app", () => {
   it("creates a project, saves v1, auto-publishes it, and proxies playground runs", async () => {
     const runtimeFetch = createRuntimeFetch();
     const initialRoot = await mkdtemp(path.join(tmpdir(), "tembric-studio-server-"));
-    const projectRoot = path.join(initialRoot, "project");
+    const projectRoot = path.join(initialRoot, "test-project");
     tempRoots.push(initialRoot);
 
     const app = createApp({
@@ -104,9 +104,8 @@ describe("studio server app", () => {
         method: "POST",
         url: "/api/projects/create",
         payload: {
-          project_root: projectRoot,
-          project_name: "Test Project",
-          project_id: "test-project"
+          parent_directory: initialRoot,
+          project_name: "Test Project"
         }
       });
 
@@ -217,6 +216,33 @@ describe("studio server app", () => {
         }
       });
       expect(runtimeFetch.getSyncedProjectRoot()).toBe(projectRoot);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("returns folder picks through the local picker endpoint", async () => {
+    const initialRoot = await mkdtemp(path.join(tmpdir(), "tembric-studio-picker-"));
+    tempRoots.push(initialRoot);
+
+    const app = createApp({
+      state: createStudioServerState(),
+      directoryPickerImplementation: async () => initialRoot
+    });
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/system/pick-folder",
+        payload: {
+          title: "Select project folder"
+        }
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        selected_path: initialRoot
+      });
     } finally {
       await app.close();
     }

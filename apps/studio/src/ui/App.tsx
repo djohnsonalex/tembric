@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode
+} from "react";
 
 import {
   createProject,
@@ -7,6 +13,7 @@ import {
   getRuntimeStatus,
   getStatus,
   openProject,
+  pickFolder,
   publishPromptVersion,
   runPlayground,
   savePromptVersion
@@ -19,7 +26,8 @@ import type {
   PromptVersion,
   ProjectView,
   ProviderName,
-  RuntimeStatus
+  RuntimeStatus,
+  StudioStatus
 } from "../types";
 
 type View = "home" | "project" | "editor" | "playground" | "versions" | "runtime" | "settings";
@@ -122,6 +130,27 @@ function getEndpoint(runtimeUrl: string | undefined, slug: string | undefined): 
   return `${runtimeUrl.replace(/\/$/, "")}/v1/prompts/${slug}/run`;
 }
 
+function slugifyProjectName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function joinDisplayPath(parentDirectory: string, childDirectory: string): string {
+  const trimmedParentDirectory = parentDirectory.replace(/[\\/]+$/, "");
+
+  if (!trimmedParentDirectory) {
+    return childDirectory;
+  }
+
+  const separator = trimmedParentDirectory.includes("\\") ? "\\" : "/";
+  return `${trimmedParentDirectory}${separator}${childDirectory}`;
+}
+
 function isGpt5TemperatureUnsupported(draft: PromptDraft): boolean {
   return draft.model_config.target.provider === "openai"
     && draft.model_config.model.trim().toLowerCase().startsWith("gpt-5");
@@ -162,20 +191,20 @@ function applyModelConfigPatch(
   return next;
 }
 
-function Badge({ tone = "neutral", children }: { tone?: "neutral" | "success" | "warning" | "danger"; children: React.ReactNode }) {
+function Badge({ tone = "neutral", children }: { tone?: "neutral" | "success" | "warning" | "danger"; children: ReactNode }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
 function Button({
   variant = "secondary",
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
   return <button {...props} className={`button button-${variant} ${props.className ?? ""}`} />;
 }
 
 export function App() {
   const [view, setView] = useState<View>("home");
-  const [status, setStatus] = useState<Awaited<ReturnType<typeof getStatus>> | null>(null);
+  const [status, setStatus] = useState<StudioStatus | null>(null);
   const [project, setProject] = useState<ProjectView | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
@@ -213,7 +242,10 @@ export function App() {
     () => project?.prompts.find((summary) => summary.slug === selectedSlug),
     [project, selectedSlug]
   );
-  const endpoint = getEndpoint(runtimeStatus?.runtime_url ?? status?.runtime_url, draft.slug);
+  const endpoint = getEndpoint(
+    runtimeStatus?.runtime_url ?? status?.runtime_url,
+    project ? draft.slug : undefined
+  );
   const hasUnsupportedTemperature = isGpt5TemperatureUnsupported(draft)
     && typeof draft.model_config.temperature === "number";
 
@@ -307,7 +339,7 @@ export function App() {
     }
   }
 
-  async function handleCreateProject(input: { projectRoot: string; projectName: string; projectId: string }) {
+  async function handleCreateProject(input: { parentDirectory: string; projectName: string }) {
     const nextProject = await runAction(() => createProject(input), "Project created");
 
     if (nextProject) {
@@ -316,6 +348,14 @@ export function App() {
       setView("project");
       await refreshRuntimeStatus();
     }
+  }
+
+  async function handlePickFolder(input: {
+    title: string;
+    initialPath?: string | undefined;
+  }): Promise<string | null> {
+    const selectedPath = await runAction(() => pickFolder(input));
+    return selectedPath ?? null;
   }
 
   function startNewPrompt() {
@@ -421,7 +461,7 @@ export function App() {
         <div className="sidebar-section">
           <div className="section-row">
             <span className="section-title">Prompts</span>
-            <button className="icon-button" onClick={startNewPrompt}>+</button>
+            <button className="icon-button" onClick={startNewPrompt} disabled={!project}>+</button>
           </div>
           {project?.prompts.length ? (
             project.prompts.map((summary) => (
@@ -438,7 +478,7 @@ export function App() {
               </button>
             ))
           ) : (
-            <p className="muted small">No prompts yet.</p>
+            <p className="muted small">{project ? "No prompts yet." : "Create or open a project first."}</p>
           )}
         </div>
       </aside>
@@ -450,6 +490,7 @@ export function App() {
             status={status}
             onOpenProject={handleOpenProject}
             onCreateProject={handleCreateProject}
+            onPickFolder={handlePickFolder}
           />
         )}
         {view === "project" && (
@@ -536,9 +577,18 @@ export function App() {
         </div>
         <div className="rail-card">
           <span className="label">Prompt</span>
-          <strong>{draft.name}</strong>
-          <code>{draft.slug}</code>
-          {prompt ? <Badge tone="success">Published v{prompt.published_version}</Badge> : <Badge tone="warning">Draft</Badge>}
+          {project ? (
+            <>
+              <strong>{draft.name}</strong>
+              <code>{draft.slug}</code>
+              {prompt ? <Badge tone="success">Published v{prompt.published_version}</Badge> : <Badge tone="warning">Draft</Badge>}
+            </>
+          ) : (
+            <>
+              <strong>No prompt yet</strong>
+              <span className="muted small">Create or open a project to start authoring.</span>
+            </>
+          )}
         </div>
         <div className="rail-card">
           <span className="label">Endpoint</span>
@@ -575,63 +625,128 @@ function StatusStrip({ message, error, busy }: { message: string | null; error: 
 function HomeView({
   status,
   onOpenProject,
-  onCreateProject
+  onCreateProject,
+  onPickFolder
 }: {
-  status: Awaited<ReturnType<typeof getStatus>> | null;
+  status: StudioStatus | null;
   onOpenProject: (projectRoot: string) => void;
-  onCreateProject: (input: { projectRoot: string; projectName: string; projectId: string }) => void;
+  onCreateProject: (input: { parentDirectory: string; projectName: string }) => void;
+  onPickFolder: (input: { title: string; initialPath?: string | undefined }) => Promise<string | null>;
 }) {
-  const [openPath, setOpenPath] = useState(status?.starter_project_root ?? "");
-  const [createPath, setCreatePath] = useState("");
+  const [openPath, setOpenPath] = useState("");
+  const [parentDirectory, setParentDirectory] = useState("");
   const [projectName, setProjectName] = useState("My Prompt Project");
-  const [projectId, setProjectId] = useState("my-prompt-project");
+  const projectId = slugifyProjectName(projectName);
+  const projectRootPreview = parentDirectory && projectId
+    ? joinDisplayPath(parentDirectory, projectId)
+    : "Choose a folder to preview the project location.";
 
   useEffect(() => {
-    if (status?.starter_project_root && !openPath) {
-      setOpenPath(status.starter_project_root);
+    if (status?.default_projects_directory && !parentDirectory) {
+      setParentDirectory(status.default_projects_directory);
     }
-  }, [openPath, status?.starter_project_root]);
+  }, [parentDirectory, status?.default_projects_directory]);
 
   return (
     <section className="screen">
       <header className="page-header">
         <div>
           <p className="eyebrow">Local-first prompt studio</p>
-          <h1>Open a prompt project</h1>
-          <p>Project files on disk are the source of truth. The studio edits those files and the runtime serves the published versions.</p>
+          <h1>Create your first prompt project</h1>
+          <p>Most people should start by creating a project. Tembric keeps prompts in local files and creates the project folder for you.</p>
         </div>
       </header>
-      <div className="grid two">
-        <div className="panel">
-          <h2>Open project folder</h2>
-          <label>
-            Project path
-            <input value={openPath} onChange={(event) => setOpenPath(event.target.value)} placeholder="C:\\path\\to\\project" />
-          </label>
-          <div className="button-row">
-            <Button variant="primary" onClick={() => onOpenProject(openPath)}>Open project</Button>
-            {status?.starter_project_root && (
-              <Button onClick={() => onOpenProject(status.starter_project_root)}>Open starter project</Button>
-            )}
+      <div className="home-stack">
+        <div className="panel home-panel home-panel-primary">
+          <div className="panel-heading">
+            <div>
+              <h2>Create project</h2>
+              <p className="muted">Choose where Tembric should store the project, then create it with one click.</p>
+            </div>
+            <Badge tone="success">Recommended</Badge>
+          </div>
+          <div className="home-fields">
+            <label>
+              Project name
+              <input value={projectName} onChange={(event) => setProjectName(event.target.value)} />
+            </label>
+            <div className="folder-picker">
+              <div className="folder-picker-copy">
+                <span className="label">Store projects in</span>
+                <code>{parentDirectory || "Choose a folder"}</code>
+              </div>
+              <Button
+                onClick={async () => {
+                  const selectedPath = await onPickFolder({
+                    title: "Choose where Tembric should store projects",
+                    initialPath: parentDirectory || status?.default_projects_directory
+                  });
+
+                  if (selectedPath) {
+                    setParentDirectory(selectedPath);
+                  }
+                }}
+              >
+                Choose folder
+              </Button>
+            </div>
+            <div className="home-preview">
+              <div className="kv">
+                <span>Project ID</span>
+                <code>{projectId || "Enter a project name"}</code>
+              </div>
+              <div className="kv">
+                <span>Project folder</span>
+                <code>{projectRootPreview}</code>
+              </div>
+            </div>
+            <p className="muted small">Tembric creates a new folder named after the project ID inside the folder you choose.</p>
+            <div className="button-row">
+              <Button
+                variant="primary"
+                disabled={!parentDirectory || !projectId}
+                onClick={() => onCreateProject({ parentDirectory, projectName })}
+              >
+                Create project
+              </Button>
+            </div>
           </div>
         </div>
-        <div className="panel">
-          <h2>Create project</h2>
-          <label>
-            Project path
-            <input value={createPath} onChange={(event) => setCreatePath(event.target.value)} placeholder="C:\\path\\to\\new-project" />
-          </label>
-          <label>
-            Project name
-            <input value={projectName} onChange={(event) => setProjectName(event.target.value)} />
-          </label>
-          <label>
-            Project ID
-            <input value={projectId} onChange={(event) => setProjectId(event.target.value)} />
-          </label>
-          <Button variant="primary" onClick={() => onCreateProject({ projectRoot: createPath, projectName, projectId })}>
-            Create project
-          </Button>
+        <div className="panel home-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Open existing project</h2>
+              <p className="muted">Use this only if you already have a Tembric project folder on disk.</p>
+            </div>
+          </div>
+          <div className="home-fields">
+            <div className="folder-picker">
+              <div className="folder-picker-copy">
+                <span className="label">Project folder</span>
+                <code>{openPath || "Choose an existing Tembric project"}</code>
+              </div>
+              <Button
+                onClick={async () => {
+                  const selectedPath = await onPickFolder({
+                    title: "Choose an existing Tembric project",
+                    initialPath: openPath || status?.starter_project_root
+                  });
+
+                  if (selectedPath) {
+                    setOpenPath(selectedPath);
+                  }
+                }}
+              >
+                Choose folder
+              </Button>
+            </div>
+            <div className="button-row">
+              <Button disabled={!openPath} onClick={() => onOpenProject(openPath)}>Open project</Button>
+              {status?.starter_project_root && (
+                <Button onClick={() => onOpenProject(status.starter_project_root)}>Open starter project</Button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </section>

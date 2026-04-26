@@ -42,11 +42,15 @@ The studio should feel fast and legible. The design should support quick scannin
 
 The UI should be understandable to solo founders, PMs, designers, and semi-technical builders, not just infrastructure engineers.
 
-### 4. Local trust
+### 4. Obvious to use
+
+The core workflow should feel self-explanatory: open a project, edit a prompt, test it locally, and publish or deploy without hunting through dense UI or learning product-specific jargon.
+
+### 5. Local trust
 
 The product should visually reinforce the idea that the user is working with local files, real versions, and a stable runtime they control.
 
-### 5. Operational clarity
+### 6. Operational clarity
 
 Published state, provider state, endpoint state, runtime health, and deploy state should always be easy to identify.
 

@@ -44,6 +44,13 @@ export interface ProjectView {
   prompts: PromptSummary[];
 }
 
+export interface StudioStatus {
+  current_project_root: string | null;
+  starter_project_root: string;
+  default_projects_directory: string;
+  runtime_url: string;
+}
+
 export interface PromptDetail {
   slug: string;
   published_version: number;

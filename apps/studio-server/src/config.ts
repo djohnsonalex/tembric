@@ -1,6 +1,12 @@
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  pickDirectory,
+  resolveDefaultProjectsDirectory,
+  type DirectoryPickerImplementation
+} from "./folder-picker.js";
+
 export interface StudioServerState {
   getCurrentProjectRoot(): string | undefined;
   setCurrentProjectRoot(projectRoot: string): void;
@@ -9,8 +15,10 @@ export interface StudioServerState {
 export interface StudioServerOptions {
   runtimeBaseUrl: string;
   starterProjectPath: string;
+  defaultProjectsDirectory: string;
   state: StudioServerState;
   fetchImplementation: typeof fetch;
+  directoryPickerImplementation: DirectoryPickerImplementation;
 }
 
 export function resolveDefaultStarterProjectPath(): string {
@@ -36,7 +44,9 @@ export function createDefaultStudioServerOptions(): StudioServerOptions {
   return {
     runtimeBaseUrl: process.env.TEMBRIC_RUNTIME_URL ?? "http://127.0.0.1:3000",
     starterProjectPath,
+    defaultProjectsDirectory: process.env.TEMBRIC_PROJECTS_DIRECTORY ?? resolveDefaultProjectsDirectory(),
     state: createStudioServerState(process.env.TEMBRIC_PROJECT_PATH),
-    fetchImplementation: fetch
+    fetchImplementation: fetch,
+    directoryPickerImplementation: pickDirectory
   };
 }

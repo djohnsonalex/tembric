@@ -4,7 +4,8 @@ import type {
   PromptDetail,
   PromptDraft,
   ProjectView,
-  RuntimeStatus
+  RuntimeStatus,
+  StudioStatus
 } from "./types";
 
 async function parseJson<T>(response: Response): Promise<T> {
@@ -21,12 +22,28 @@ async function parseJson<T>(response: Response): Promise<T> {
   return body as T;
 }
 
-export async function getStatus(): Promise<{
-  current_project_root: string | null;
-  starter_project_root: string;
-  runtime_url: string;
-}> {
+export async function getStatus(): Promise<StudioStatus> {
   return parseJson(await fetch("/api/status"));
+}
+
+export async function pickFolder(input: {
+  title?: string | undefined;
+  initialPath?: string | undefined;
+}): Promise<string | null> {
+  const response = await parseJson<{ selected_path: string | null }>(
+    await fetch("/api/system/pick-folder", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        title: input.title,
+        initial_path: input.initialPath
+      })
+    })
+  );
+
+  return response.selected_path;
 }
 
 export async function getProject(): Promise<ProjectView> {
@@ -51,9 +68,8 @@ export async function openProject(projectRoot: string): Promise<ProjectView> {
 }
 
 export async function createProject(input: {
-  projectRoot: string;
+  parentDirectory: string;
   projectName: string;
-  projectId: string;
 }): Promise<ProjectView> {
   const response = await parseJson<{ project: ProjectView }>(
     await fetch("/api/projects/create", {
@@ -62,9 +78,8 @@ export async function createProject(input: {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        project_root: input.projectRoot,
-        project_name: input.projectName,
-        project_id: input.projectId
+        parent_directory: input.parentDirectory,
+        project_name: input.projectName
       })
     })
   );

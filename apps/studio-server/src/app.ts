@@ -1,4 +1,5 @@
 import {
+  TEMBRIC_CONFIG_FILENAME,
   createProject,
   loadProject,
   publishPromptVersion,
@@ -10,6 +11,9 @@ import {
   type TembricProjectConfig
 } from "@tembric/project-spec";
 import Fastify, { type FastifyInstance } from "fastify";
+import { constants } from "node:fs";
+import { access, readdir } from "node:fs/promises";
+import * as path from "node:path";
 
 import {
   createDefaultStudioServerOptions,
@@ -29,9 +33,8 @@ interface RuntimeSyncResult {
 }
 
 interface CreateProjectBody {
-  project_root: string;
+  parent_directory: string;
   project_name: string;
-  project_id: string;
 }
 
 interface SavePromptVersionBody {
@@ -55,14 +58,18 @@ interface UpdateProjectConfigBody {
   remote_runtime_url?: string | null;
 }
 
+interface PickFolderBody {
+  title?: string;
+  initial_path?: string;
+}
+
 const createProjectBodySchema = {
   type: "object",
   properties: {
-    project_root: { type: "string", minLength: 1 },
-    project_name: { type: "string", minLength: 1 },
-    project_id: { type: "string", minLength: 1 }
+    parent_directory: { type: "string", minLength: 1 },
+    project_name: { type: "string", minLength: 1 }
   },
-  required: ["project_root", "project_name", "project_id"],
+  required: ["parent_directory", "project_name"],
   additionalProperties: false
 } as const;
 
@@ -101,6 +108,15 @@ const openProjectBodySchema = {
     project_root: { type: "string", minLength: 1 }
   },
   required: ["project_root"],
+  additionalProperties: false
+} as const;
+
+const pickFolderBodySchema = {
+  type: "object",
+  properties: {
+    title: { type: "string", minLength: 1 },
+    initial_path: { type: "string", minLength: 1 }
+  },
   additionalProperties: false
 } as const;
 
@@ -203,11 +219,52 @@ function validateDraftInput(value: unknown): PromptDraft {
   return validation.value;
 }
 
+function slugifyProjectName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await access(targetPath, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureProjectRootAvailable(projectRoot: string): Promise<void> {
+  if (!(await pathExists(projectRoot))) {
+    return;
+  }
+
+  const entries = await readdir(projectRoot);
+
+  if (entries.length === 0) {
+    return;
+  }
+
+  if (entries.includes(TEMBRIC_CONFIG_FILENAME)) {
+    throw new Error(`A Tembric project already exists at "${projectRoot}".`);
+  }
+
+  throw new Error(
+    `Cannot create project at "${projectRoot}" because the folder already exists and is not empty.`
+  );
+}
+
 export interface CreateStudioServerAppOptions {
   runtimeBaseUrl?: string;
   starterProjectPath?: string;
+  defaultProjectsDirectory?: string;
   state?: StudioServerState;
   fetchImplementation?: typeof fetch;
+  directoryPickerImplementation?: StudioServerOptions["directoryPickerImplementation"];
 }
 
 export function createApp(options: CreateStudioServerAppOptions = {}): FastifyInstance {
@@ -215,8 +272,11 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
   const studioOptions: StudioServerOptions = {
     runtimeBaseUrl: options.runtimeBaseUrl ?? defaults.runtimeBaseUrl,
     starterProjectPath: options.starterProjectPath ?? defaults.starterProjectPath,
+    defaultProjectsDirectory: options.defaultProjectsDirectory ?? defaults.defaultProjectsDirectory,
     state: options.state ?? defaults.state,
-    fetchImplementation: options.fetchImplementation ?? defaults.fetchImplementation
+    fetchImplementation: options.fetchImplementation ?? defaults.fetchImplementation,
+    directoryPickerImplementation:
+      options.directoryPickerImplementation ?? defaults.directoryPickerImplementation
   };
   const app = Fastify({
     logger: true
@@ -228,9 +288,29 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
     return {
       current_project_root: currentProjectRoot ?? null,
       starter_project_root: studioOptions.starterProjectPath,
+      default_projects_directory: studioOptions.defaultProjectsDirectory,
       runtime_url: studioOptions.runtimeBaseUrl
     };
   });
+
+  app.post<{ Body: PickFolderBody }>(
+    "/api/system/pick-folder",
+    {
+      schema: {
+        body: pickFolderBodySchema
+      }
+    },
+    async (request, reply) => {
+      const selectedPath = await studioOptions.directoryPickerImplementation({
+        title: request.body.title,
+        initialDirectory: request.body.initial_path
+      });
+
+      return reply.send({
+        selected_path: selectedPath
+      });
+    }
+  );
 
   app.post<{ Body: { project_root: string } }>(
     "/api/projects/open",
@@ -259,13 +339,38 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
       }
     },
     async (request, reply) => {
+      const projectName = request.body.project_name.trim();
+
+      if (!projectName) {
+        return reply.code(400).send({
+          error: {
+            code: "INVALID_PROJECT_NAME",
+            message: "Project name cannot be empty."
+          }
+        });
+      }
+
+      const projectId = slugifyProjectName(projectName);
+
+      if (!projectId) {
+        return reply.code(400).send({
+          error: {
+            code: "INVALID_PROJECT_NAME",
+            message: "Project name must include letters or numbers."
+          }
+        });
+      }
+
+      const projectRoot = path.resolve(request.body.parent_directory, projectId);
+      await ensureProjectRootAvailable(projectRoot);
+
       const config: TembricProjectConfig = {
-        project_name: request.body.project_name,
-        project_id: request.body.project_id,
+        project_name: projectName,
+        project_id: projectId,
         format_version: 1
       };
-      const projectRoot = await createProject(request.body.project_root, config);
-      const project = await loadProject(projectRoot);
+      const createdProjectRoot = await createProject(projectRoot, config);
+      const project = await loadProject(createdProjectRoot);
       studioOptions.state.setCurrentProjectRoot(project.rootPath);
       const runtimeSync = await syncRuntimeProject(project.rootPath, studioOptions);
 

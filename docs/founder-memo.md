@@ -386,6 +386,10 @@ This makes the open-source story credible without forcing the company to pay inf
 
 ### Product principles
 
+**Fast to first value**
+
+A solo builder should be able to download Tembric, run a short setup command, and get a real local workflow running without reading a long manual or assembling extra infrastructure.
+
 **Faster than docs + copy / paste**
 
 If editing a prompt here feels slower than editing a file or note, the product loses.

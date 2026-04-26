@@ -8,7 +8,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Last Updated
 
-2026-04-23
+2026-04-25
 
 ## Current Implementation Status
 
@@ -66,7 +66,7 @@ Studio-server behavior currently implemented:
 
 Studio UI behavior currently implemented:
 
-- project home for opening or creating projects
+- project home with create-first onboarding, auto-generated project IDs, and native folder picking for create/open
 - project workspace with prompt list
 - prompt editor for metadata, system prompt, user template, schemas, and model config
 - playground with schema-derived variable inputs and raw JSON fallback
@@ -105,6 +105,7 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - schema validation: JSON Schema + Ajv
 - local secrets for V1: environment variables only
 - default runtime project path: `examples/starter-project`
+- default studio project storage directory: `~/Documents/Tembric`
 - local env file support: repo-root `.env`
 - default runtime URL for studio-server: `http://127.0.0.1:3000`
 - default studio-server URL for studio dev proxy: `http://127.0.0.1:4311`
@@ -113,7 +114,6 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 ## Current Limitations
 
 - studio UI is an initial workflow slice, not a polished componentized app
-- studio project open/create uses typed paths rather than an OS-native folder picker
 - prompt drafts are browser/local request state only and are not persisted until saved as versions
 - prompt variables use raw JSON Schema editing with basic generated playground inputs
 - no prompt folders or nested organization yet
