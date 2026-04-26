@@ -1,5 +1,6 @@
 import {
   TEMBRIC_CONFIG_FILENAME,
+  buildRuntimeBundle,
   createProject,
   loadProject,
   publishPromptVersion,
@@ -51,6 +52,11 @@ interface PlaygroundRunBody {
   variables: Record<string, unknown>;
 }
 
+interface DeployProjectBody {
+  remote_runtime_url: string;
+  deploy_token: string;
+}
+
 interface UpdateProjectConfigBody {
   project_name: string;
   project_id: string;
@@ -99,6 +105,16 @@ const playgroundRunBodySchema = {
     variables: { type: "object" }
   },
   required: ["prompt", "variables"],
+  additionalProperties: false
+} as const;
+
+const deployProjectBodySchema = {
+  type: "object",
+  properties: {
+    remote_runtime_url: { type: "string", minLength: 1 },
+    deploy_token: { type: "string", minLength: 1 }
+  },
+  required: ["remote_runtime_url", "deploy_token"],
   additionalProperties: false
 } as const;
 
@@ -227,6 +243,10 @@ function slugifyProjectName(name: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+}
+
+function normalizeRuntimeUrl(runtimeUrl: string): string {
+  return runtimeUrl.trim().replace(/\/+$/, "");
 }
 
 async function pathExists(targetPath: string): Promise<boolean> {
@@ -540,6 +560,60 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
         })
       });
       const responseBody = (await response.json()) as unknown;
+
+      return reply.code(response.status).send(responseBody);
+    }
+  );
+
+  app.post<{ Body: DeployProjectBody }>(
+    "/api/deploy",
+    {
+      schema: {
+        body: deployProjectBodySchema
+      }
+    },
+    async (request, reply) => {
+      const currentProject = await readCurrentProject(studioOptions.state);
+      const remoteRuntimeUrl = normalizeRuntimeUrl(request.body.remote_runtime_url);
+      const updatedConfig: TembricProjectConfig = {
+        ...currentProject.config,
+        remote_runtime_url: remoteRuntimeUrl
+      };
+
+      await saveProjectConfig(currentProject.rootPath, updatedConfig);
+
+      const project = await loadProject(currentProject.rootPath);
+      const bundle = buildRuntimeBundle(project);
+      const response = await studioOptions.fetchImplementation(`${remoteRuntimeUrl}/internal/deploy`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${request.body.deploy_token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(bundle)
+      });
+      const responseBody = (await response.json().catch(() => null)) as unknown;
+
+      return reply.code(response.status).send(responseBody);
+    }
+  );
+
+  app.post<{ Body: DeployProjectBody }>(
+    "/api/deploy/status",
+    {
+      schema: {
+        body: deployProjectBodySchema
+      }
+    },
+    async (request, reply) => {
+      const remoteRuntimeUrl = normalizeRuntimeUrl(request.body.remote_runtime_url);
+      const response = await studioOptions.fetchImplementation(`${remoteRuntimeUrl}/internal/deploy/status`, {
+        method: "GET",
+        headers: {
+          "Authorization": `Bearer ${request.body.deploy_token}`
+        }
+      });
+      const responseBody = (await response.json().catch(() => null)) as unknown;
 
       return reply.code(response.status).send(responseBody);
     }

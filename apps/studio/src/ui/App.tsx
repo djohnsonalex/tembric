@@ -8,6 +8,8 @@ import {
 
 import {
   createProject,
+  deployProject,
+  getRemoteDeployStatus,
   getProject,
   getPrompt,
   getRuntimeStatus,
@@ -26,6 +28,8 @@ import type {
   PromptVersion,
   ProjectView,
   ProviderName,
+  RemoteDeployStatus,
+  RuntimeDeployResponse,
   RuntimeStatus,
   StudioStatus
 } from "../types";
@@ -207,6 +211,10 @@ export function App() {
   const [status, setStatus] = useState<StudioStatus | null>(null);
   const [project, setProject] = useState<ProjectView | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
+  const [remoteRuntimeUrl, setRemoteRuntimeUrl] = useState("");
+  const [deployToken, setDeployToken] = useState("");
+  const [deployResult, setDeployResult] = useState<RuntimeDeployResponse | null>(null);
+  const [remoteDeployStatus, setRemoteDeployStatus] = useState<RemoteDeployStatus | null>(null);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<PromptDetail | null>(null);
   const [draft, setDraft] = useState<PromptDraft>(cloneDraft(defaultDraft));
@@ -231,6 +239,12 @@ export function App() {
 
     void loadPrompt(selectedSlug);
   }, [selectedSlug]);
+
+  useEffect(() => {
+    setRemoteRuntimeUrl(project?.config.remote_runtime_url ?? "");
+    setDeployResult(null);
+    setRemoteDeployStatus(null);
+  }, [project?.root_path, project?.config.remote_runtime_url]);
 
   useEffect(() => {
     const nextVariables = buildVariablesFromSchema(draft.variables_schema);
@@ -435,6 +449,36 @@ export function App() {
     }
   }
 
+  async function handleDeployProject() {
+    const result = await runAction(
+      () => deployProject({ remoteRuntimeUrl, deployToken }),
+      "Deployed runtime bundle"
+    );
+
+    if (result) {
+      setDeployResult(result);
+      setRemoteDeployStatus({
+        ok: true,
+        active_source: "bundle",
+        project_root: null,
+        bundle_path: null,
+        bundle: result.bundle
+      });
+      await refreshProject();
+    }
+  }
+
+  async function handleCheckRemoteDeployStatus() {
+    const nextStatus = await runAction(
+      () => getRemoteDeployStatus({ remoteRuntimeUrl, deployToken }),
+      "Remote deploy status loaded"
+    );
+
+    if (nextStatus) {
+      setRemoteDeployStatus(nextStatus);
+    }
+  }
+
   function updateModelConfig(patch: ModelConfigPatch) {
     setDraft((current) => ({
       ...current,
@@ -554,9 +598,17 @@ export function App() {
           <RuntimeView
             project={project}
             runtimeStatus={runtimeStatus}
+            remoteRuntimeUrl={remoteRuntimeUrl}
+            deployToken={deployToken}
+            deployResult={deployResult}
+            remoteDeployStatus={remoteDeployStatus}
             selectedSlug={draft.slug}
             endpoint={endpoint}
+            onRemoteRuntimeUrlChange={setRemoteRuntimeUrl}
+            onDeployTokenChange={setDeployToken}
             onRefresh={() => void refreshRuntimeStatus()}
+            onDeploy={() => void handleDeployProject()}
+            onCheckRemote={() => void handleCheckRemoteDeployStatus()}
           />
         )}
         {view === "settings" && (
@@ -1106,29 +1158,55 @@ function VersionsView({
 function RuntimeView({
   project,
   runtimeStatus,
+  remoteRuntimeUrl,
+  deployToken,
+  deployResult,
+  remoteDeployStatus,
   selectedSlug,
   endpoint,
-  onRefresh
+  onRemoteRuntimeUrlChange,
+  onDeployTokenChange,
+  onRefresh,
+  onDeploy,
+  onCheckRemote
 }: {
   project: ProjectView | null;
   runtimeStatus: RuntimeStatus | null;
+  remoteRuntimeUrl: string;
+  deployToken: string;
+  deployResult: RuntimeDeployResponse | null;
+  remoteDeployStatus: RemoteDeployStatus | null;
   selectedSlug: string | null;
   endpoint: string;
+  onRemoteRuntimeUrlChange: (value: string) => void;
+  onDeployTokenChange: (value: string) => void;
   onRefresh: () => void;
+  onDeploy: () => void;
+  onCheckRemote: () => void;
 }) {
+  const remoteEndpoint = remoteRuntimeUrl && selectedSlug
+    ? getEndpoint(remoteRuntimeUrl, selectedSlug)
+    : "Set a remote runtime URL and select a prompt to see the deployed endpoint.";
   const fetchSnippet = `await fetch("${endpoint}", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ variables: { input_text: "Hello" } })
 });`;
+  const remoteFetchSnippet = `await fetch("${remoteEndpoint}", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ variables: { input_text: "Hello" } })
+});`;
+  const canDeploy = Boolean(project && remoteRuntimeUrl.trim() && deployToken.trim());
+  const activeRemoteBundle = remoteDeployStatus?.bundle ?? deployResult?.bundle ?? null;
 
   return (
     <section className="screen">
       <header className="page-header">
         <div>
           <p className="eyebrow">Runtime</p>
-          <h1>Local endpoint</h1>
-          <p>The public runtime shape stays the same locally and when deployed.</p>
+          <h1>Runtime and deploy</h1>
+          <p>The public runtime shape stays the same locally and when deployed. Deploy sends the current published project state as a validated bundle.</p>
         </div>
         <Button onClick={onRefresh}>Refresh</Button>
       </header>
@@ -1147,6 +1225,59 @@ function RuntimeView({
           <h3>Generic fetch</h3>
           <pre>{fetchSnippet}</pre>
           {!selectedSlug && <p className="muted small">Select a prompt to get a concrete endpoint.</p>}
+        </div>
+        <div className="panel">
+          <h2>Deploy bundle</h2>
+          <div className="form-stack">
+            <label>
+              Remote runtime URL
+              <input
+                placeholder="https://your-runtime.example.com"
+                value={remoteRuntimeUrl}
+                onChange={(event) => onRemoteRuntimeUrlChange(event.target.value)}
+              />
+            </label>
+            <label>
+              Deploy token
+              <input
+                type="password"
+                value={deployToken}
+                onChange={(event) => onDeployTokenChange(event.target.value)}
+              />
+            </label>
+            <div className="button-row">
+              <Button variant="primary" disabled={!canDeploy} onClick={onDeploy}>Deploy bundle</Button>
+              <Button disabled={!remoteRuntimeUrl.trim() || !deployToken.trim()} onClick={onCheckRemote}>Check remote</Button>
+            </div>
+            <p className="muted small">The deploy token is sent to the remote runtime and is not saved in the project file.</p>
+          </div>
+        </div>
+        <div className="panel">
+          <h2>Remote active bundle</h2>
+          {activeRemoteBundle ? (
+            <div className="deploy-summary">
+              <div className="kv"><span>Project</span><strong>{activeRemoteBundle.project_name}</strong></div>
+              <div className="kv"><span>Bundle</span><code>{activeRemoteBundle.bundle_id.slice(0, 12)}</code></div>
+              <div className="kv"><span>Created</span><span>{activeRemoteBundle.created_at}</span></div>
+              <div className="kv"><span>Activated</span><span>{activeRemoteBundle.activated_at ?? "Unknown"}</span></div>
+              <div className="kv"><span>Prompts</span><strong>{activeRemoteBundle.prompt_count}</strong></div>
+              <div className="bundle-prompt-list">
+                {activeRemoteBundle.prompts.map((prompt) => (
+                  <div className="kv" key={prompt.slug}>
+                    <code>{prompt.slug}</code>
+                    <Badge tone="success">v{prompt.published_version}</Badge>
+                  </div>
+                ))}
+              </div>
+              <h3>Remote fetch</h3>
+              <pre>{remoteFetchSnippet}</pre>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <h3>No remote bundle loaded</h3>
+              <p>Deploy or check a remote runtime to see its active prompt bundle.</p>
+            </div>
+          )}
         </div>
       </div>
     </section>

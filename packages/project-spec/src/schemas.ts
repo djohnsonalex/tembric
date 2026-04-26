@@ -1,6 +1,7 @@
 import type { PromptRelease } from "./release.js";
 import type { PromptDraft } from "./prompt-draft.js";
 import type { PromptVersion } from "./prompt-version.js";
+import type { RuntimeBundle } from "./runtime-bundle.js";
 import type { TembricProjectConfig } from "./config.js";
 
 export const tembricProjectConfigSchema = {
@@ -21,7 +22,11 @@ export const promptReleaseSchema = {
   type: "object",
   properties: {
     slug: { type: "string", minLength: 1 },
-    published_version: { type: "integer", minimum: 1 }
+    published_version: { type: "integer", minimum: 1 },
+    labels: {
+      type: "object",
+      additionalProperties: { type: "integer", minimum: 1 }
+    }
   },
   required: ["slug", "published_version"],
   additionalProperties: false
@@ -100,7 +105,50 @@ export const promptDraftSchema = {
   additionalProperties: false
 } as const satisfies Record<string, unknown>;
 
+export const runtimeBundleSchema = {
+  type: "object",
+  properties: {
+    bundle_version: { type: "integer", const: 1 },
+    bundle_id: { type: "string", minLength: 1 },
+    created_at: { type: "string", minLength: 1 },
+    project: {
+      type: "object",
+      properties: {
+        project_name: { type: "string", minLength: 1 },
+        project_id: { type: "string", minLength: 1 },
+        format_version: { type: "integer", const: 1 }
+      },
+      required: ["project_name", "project_id", "format_version"],
+      additionalProperties: false
+    },
+    prompts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          slug: { type: "string", minLength: 1 },
+          published_version: { type: "integer", minimum: 1 },
+          labels: {
+            type: "object",
+            additionalProperties: { type: "integer", minimum: 1 }
+          },
+          versions: {
+            type: "array",
+            minItems: 1,
+            items: promptVersionSchema
+          }
+        },
+        required: ["slug", "published_version", "labels", "versions"],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ["bundle_version", "bundle_id", "created_at", "project", "prompts"],
+  additionalProperties: false
+} as const satisfies Record<string, unknown>;
+
 export type TembricProjectConfigSchema = TembricProjectConfig;
 export type PromptReleaseSchema = PromptRelease;
 export type PromptVersionSchema = PromptVersion;
 export type PromptDraftSchema = PromptDraft;
+export type RuntimeBundleSchema = RuntimeBundle;

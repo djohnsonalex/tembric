@@ -9,6 +9,9 @@ import { createStudioServerState } from "../src/config.js";
 
 function createRuntimeFetch() {
   let syncedProjectRoot: string | undefined;
+  let deployAuthorization: string | undefined;
+  let statusAuthorization: string | undefined;
+  let deployedBundle: { bundle_id?: string; project?: { project_id?: string; project_name?: string }; prompts?: Array<{ slug: string; published_version: number; labels: Record<string, number> }> } | undefined;
 
   const fetchImplementation: typeof fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input.toString();
@@ -69,12 +72,75 @@ function createRuntimeFetch() {
       );
     }
 
+    if (url.endsWith("/internal/deploy")) {
+      deployAuthorization = init?.headers instanceof Headers
+        ? init.headers.get("Authorization") ?? undefined
+        : (init?.headers as Record<string, string> | undefined)?.Authorization;
+      deployedBundle = JSON.parse(String(init?.body ?? "{}")) as typeof deployedBundle;
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          bundle: {
+            bundle_id: deployedBundle?.bundle_id,
+            created_at: "2026-04-26T00:00:00.000Z",
+            activated_at: "2026-04-26T00:00:01.000Z",
+            project_id: deployedBundle?.project?.project_id,
+            project_name: deployedBundle?.project?.project_name,
+            prompt_count: deployedBundle?.prompts?.length ?? 0,
+            prompts: deployedBundle?.prompts ?? []
+          }
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json"
+          }
+        }
+      );
+    }
+
+    if (url.endsWith("/internal/deploy/status")) {
+      statusAuthorization = init?.headers instanceof Headers
+        ? init.headers.get("Authorization") ?? undefined
+        : (init?.headers as Record<string, string> | undefined)?.Authorization;
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          active_source: deployedBundle ? "bundle" : "project",
+          project_root: null,
+          bundle_path: "runtime-data/bundle.json",
+          bundle: deployedBundle
+            ? {
+                bundle_id: deployedBundle.bundle_id,
+                created_at: "2026-04-26T00:00:00.000Z",
+                activated_at: "2026-04-26T00:00:01.000Z",
+                project_id: deployedBundle.project?.project_id,
+                project_name: deployedBundle.project?.project_name,
+                prompt_count: deployedBundle.prompts?.length ?? 0,
+                prompts: deployedBundle.prompts ?? []
+              }
+            : null
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json"
+          }
+        }
+      );
+    }
+
     return new Response("Not found", { status: 404 });
   };
 
   return {
     fetchImplementation,
-    getSyncedProjectRoot: () => syncedProjectRoot
+    getSyncedProjectRoot: () => syncedProjectRoot,
+    getDeployAuthorization: () => deployAuthorization,
+    getStatusAuthorization: () => statusAuthorization,
+    getDeployedBundle: () => deployedBundle
   };
 }
 
@@ -216,6 +282,51 @@ describe("studio server app", () => {
         }
       });
       expect(runtimeFetch.getSyncedProjectRoot()).toBe(projectRoot);
+
+      const deployResponse = await app.inject({
+        method: "POST",
+        url: "/api/deploy",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test/",
+          deploy_token: "deploy-secret"
+        }
+      });
+
+      expect(deployResponse.statusCode).toBe(200);
+      expect(deployResponse.json()).toMatchObject({
+        ok: true,
+        bundle: {
+          project_id: "test-project",
+          prompt_count: 1,
+          prompts: [
+            {
+              slug: "example-prompt",
+              published_version: 1
+            }
+          ]
+        }
+      });
+      expect(runtimeFetch.getDeployAuthorization()).toBe("Bearer deploy-secret");
+      expect(runtimeFetch.getDeployedBundle()?.project?.project_id).toBe("test-project");
+
+      const deployStatusResponse = await app.inject({
+        method: "POST",
+        url: "/api/deploy/status",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test",
+          deploy_token: "deploy-secret"
+        }
+      });
+
+      expect(deployStatusResponse.statusCode).toBe(200);
+      expect(deployStatusResponse.json()).toMatchObject({
+        ok: true,
+        active_source: "bundle",
+        bundle: {
+          project_id: "test-project"
+        }
+      });
+      expect(runtimeFetch.getStatusAuthorization()).toBe("Bearer deploy-secret");
     } finally {
       await app.close();
     }

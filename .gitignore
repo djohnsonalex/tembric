@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+runtime-data/
 .pnpm-store/
 .DS_Store
 .env

@@ -592,9 +592,16 @@ code {
 
 .home-stack,
 .home-fields,
+.form-stack,
 .home-preview {
   display: grid;
   gap: 16px;
+}
+
+.deploy-summary,
+.bundle-prompt-list {
+  display: grid;
+  gap: 8px;
 }
 
 .home-panel-primary {

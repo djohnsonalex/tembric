@@ -1,8 +1,5 @@
 import { resolvePublishedPrompt } from "@tembric/core";
-import {
-  loadProject,
-  type LoadedProject
-} from "@tembric/project-spec";
+import type { LoadedProject } from "@tembric/project-spec";
 import type { FastifyInstance } from "fastify";
 
 import type { RuntimeOptions } from "../config.js";
@@ -59,7 +56,7 @@ export function registerRunPublishedPromptRoute(app: FastifyInstance, options: R
     },
     async (request, reply) => {
       try {
-        const project = await loadProject(options.runtimeState.getProjectRoot());
+        const project = await options.runtimeState.loadActiveProject();
         const resolvedPrompt = ensureProjectLoaded(project, request.params.slug);
         const execution = await executePromptVersion(resolvedPrompt.version, request.body.variables, {
           intent: "published",

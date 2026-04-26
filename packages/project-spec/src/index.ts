@@ -4,6 +4,7 @@ export * from "./project.js";
 export * from "./prompt-draft.js";
 export * from "./prompt-version.js";
 export * from "./release.js";
+export * from "./runtime-bundle.js";
 export * from "./save-project.js";
 export * from "./schemas.js";
 export * from "./validators.js";

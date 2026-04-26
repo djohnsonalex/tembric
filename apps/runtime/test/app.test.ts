@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { createProviderRegistry, type ProviderAdapter } from "@tembric/providers";
+import { buildRuntimeBundle, loadProject } from "@tembric/project-spec";
 import { createApp } from "../src/app.js";
 
 const fakeProvider: ProviderAdapter = {
@@ -49,8 +50,10 @@ const fakeProvider: ProviderAdapter = {
 };
 
 const starterProjectRoot = fileURLToPath(new URL("../../../examples/starter-project", import.meta.url));
+const defaultTestBundlePath = path.join(tmpdir(), `tembric-runtime-test-default-${process.pid}.json`);
 const app = createApp({
   projectRoot: starterProjectRoot,
+  bundlePath: defaultTestBundlePath,
   providerRegistry: createProviderRegistry([fakeProvider])
 });
 
@@ -279,6 +282,138 @@ describe("runtime app", () => {
     } finally {
       await tempApp.close();
       await rm(tempProject.root, { recursive: true, force: true });
+    }
+  });
+
+  it("deploys a bundle, persists it, and loads it on restart", async () => {
+    const tempProject = await createTempProject({
+      slug: "deployed-prompt",
+      name: "Deployed prompt",
+      model: "gpt-5-mini"
+    });
+    const tempRuntimeRoot = await mkdtemp(path.join(tmpdir(), "tembric-runtime-deploy-"));
+    const bundlePath = path.join(tempRuntimeRoot, "bundle.json");
+    const project = await loadProject(tempProject.root);
+    const bundle = buildRuntimeBundle(project, {
+      createdAt: new Date("2026-04-26T00:00:00.000Z")
+    });
+    const tempApp = createApp({
+      projectRoot: starterProjectRoot,
+      bundlePath,
+      deployToken: "deploy-secret",
+      providerRegistry: createProviderRegistry([fakeProvider])
+    });
+
+    try {
+      const unauthorizedResponse = await tempApp.inject({
+        method: "POST",
+        url: "/internal/deploy",
+        payload: bundle
+      });
+
+      expect(unauthorizedResponse.statusCode).toBe(401);
+      expect(unauthorizedResponse.json()).toEqual({
+        error: {
+          code: "UNAUTHORIZED_DEPLOY",
+          message: "Deploy requests must include a valid bearer token."
+        }
+      });
+
+      const deployResponse = await tempApp.inject({
+        method: "POST",
+        url: "/internal/deploy",
+        headers: {
+          authorization: "Bearer deploy-secret"
+        },
+        payload: bundle
+      });
+
+      expect(deployResponse.statusCode).toBe(200);
+      expect(deployResponse.json()).toMatchObject({
+        ok: true,
+        bundle: {
+          bundle_id: bundle.bundle_id,
+          project_id: "temp-project",
+          prompt_count: 1,
+          prompts: [
+            {
+              slug: "deployed-prompt",
+              published_version: 1
+            }
+          ]
+        }
+      });
+
+      const persistedBundle = JSON.parse(await readFile(bundlePath, "utf8")) as { bundle_id?: string };
+      expect(persistedBundle.bundle_id).toBe(bundle.bundle_id);
+
+      const statusResponse = await tempApp.inject({
+        method: "GET",
+        url: "/internal/deploy/status",
+        headers: {
+          authorization: "Bearer deploy-secret"
+        }
+      });
+
+      expect(statusResponse.statusCode).toBe(200);
+      expect(statusResponse.json()).toMatchObject({
+        ok: true,
+        active_source: "bundle",
+        bundle: {
+          bundle_id: bundle.bundle_id
+        }
+      });
+
+      const runResponse = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/deployed-prompt/run",
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(runResponse.statusCode).toBe(200);
+      expect(runResponse.json()).toMatchObject({
+        prompt: {
+          slug: "deployed-prompt",
+          version: 1
+        }
+      });
+    } finally {
+      await tempApp.close();
+    }
+
+    const restartedApp = createApp({
+      projectRoot: starterProjectRoot,
+      bundlePath,
+      deployToken: "deploy-secret",
+      providerRegistry: createProviderRegistry([fakeProvider])
+    });
+
+    try {
+      const runResponse = await restartedApp.inject({
+        method: "POST",
+        url: "/v1/prompts/deployed-prompt/run",
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(runResponse.statusCode).toBe(200);
+      expect(runResponse.json()).toMatchObject({
+        prompt: {
+          slug: "deployed-prompt",
+          version: 1
+        }
+      });
+    } finally {
+      await restartedApp.close();
+      await rm(tempProject.root, { recursive: true, force: true });
+      await rm(tempRuntimeRoot, { recursive: true, force: true });
     }
   });
 

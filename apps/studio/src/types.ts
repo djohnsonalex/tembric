@@ -70,6 +70,33 @@ export interface RuntimeStatus {
   error: string | null;
 }
 
+export interface RuntimeBundleSummary {
+  bundle_id: string;
+  created_at: string;
+  activated_at: string | null;
+  project_id: string;
+  project_name: string;
+  prompt_count: number;
+  prompts: Array<{
+    slug: string;
+    published_version: number;
+    labels: Record<string, number>;
+  }>;
+}
+
+export interface RuntimeDeployResponse {
+  ok: boolean;
+  bundle: RuntimeBundleSummary;
+}
+
+export interface RemoteDeployStatus {
+  ok: boolean;
+  active_source: "project" | "bundle";
+  project_root: string | null;
+  bundle_path: string | null;
+  bundle: RuntimeBundleSummary | null;
+}
+
 export interface PlaygroundResult {
   prompt: {
     slug: string;

@@ -12,7 +12,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Current Implementation Status
 
-Tembric now has a working runtime-first Phase 1 slice and the first Phase 2 local studio baseline.
+Tembric now has a working runtime-first Phase 1 slice, the first Phase 2 local studio baseline, and the first Phase 3 deploy-bundle path.
 
 Implemented:
 
@@ -20,7 +20,7 @@ Implemented:
 - `apps/runtime` Fastify service
 - `apps/studio-server` Fastify local backend for studio filesystem/project actions
 - `apps/studio` React and Vite local UI
-- `packages/project-spec` for project types, JSON Schema validation, disk loading, and write/save utilities
+- `packages/project-spec` for project types, JSON Schema validation, disk loading, write/save utilities, runtime bundle build/validation, and bundle hydration
 - `packages/core` for published-version resolution and prompt template rendering
 - `packages/providers` with:
   - an OpenAI Responses API adapter
@@ -37,7 +37,11 @@ Runtime behavior currently implemented:
 - `POST /v1/prompts/:slug/run`
 - `POST /internal/run-version` for studio playground execution of unpublished drafts
 - `POST /internal/runtime/project` for syncing the local runtime to the currently open studio project
+- `POST /internal/deploy` for authenticated remote bundle deploys
+- `GET /internal/deploy/status` for authenticated active bundle status
 - load project from disk
+- load a persisted runtime bundle from disk on startup when present
+- persist deployed bundles to `bundle.json` and hot-activate them in memory
 - resolve published prompt version
 - validate input variables against prompt JSON Schema
 - render `{{variable}}` templates
@@ -52,6 +56,9 @@ Project-spec write utilities currently implemented:
 - save immutable prompt version files
 - publish a version by updating `release.json`
 - validate prompt drafts for internal playground execution
+- build deterministic runtime bundles from loaded project files
+- validate runtime bundle structure, release labels, prompt versions, and bundle content hash
+- hydrate runtime bundles back into loaded-project shape for shared resolver reuse
 
 Studio-server behavior currently implemented:
 
@@ -62,6 +69,8 @@ Studio-server behavior currently implemented:
 - save a draft as the next immutable version
 - publish or roll back by updating `release.json`
 - proxy playground runs to the runtime internal draft endpoint
+- build and proxy deploy bundles to a remote runtime
+- proxy remote deploy status checks
 - report local runtime health and provider key env-var status
 
 Studio UI behavior currently implemented:
@@ -71,7 +80,7 @@ Studio UI behavior currently implemented:
 - prompt editor for metadata, system prompt, user template, schemas, and model config
 - playground with schema-derived variable inputs and raw JSON fallback
 - versions view with load and publish actions
-- runtime view with local endpoint snippet
+- runtime view with local endpoint snippet, remote runtime URL, deploy token entry, deploy action, remote status check, and active bundle summary
 - settings view with project and provider-key status
 
 ## Verification Status
@@ -110,6 +119,10 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - default runtime URL for studio-server: `http://127.0.0.1:3000`
 - default studio-server URL for studio dev proxy: `http://127.0.0.1:4311`
 - default studio dev URL: `http://127.0.0.1:4312`
+- default runtime bundle path: `runtime-data/bundle.json`
+- deploy token env var: `TEMBRIC_DEPLOY_TOKEN`
+- runtime data dir env var: `TEMBRIC_RUNTIME_DATA_DIR`
+- runtime bundle path override env var: `TEMBRIC_BUNDLE_PATH`
 
 ## Current Limitations
 
@@ -118,19 +131,20 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - prompt variables use raw JSON Schema editing with basic generated playground inputs
 - no prompt folders or nested organization yet
 - only OpenAI is implemented as a real transport adapter
-- runtime loads the prompt project from disk per request
+- runtime loads local project files from disk per request when running in local project mode
+- deployed runtime bundles are persisted and hot-loaded, but self-hosting docs and platform templates are not implemented yet
+- deploy token is manually entered in the studio runtime view and is not stored
 - studio-managed local secret storage is not implemented
-- remote deploy flow is not implemented
 
 ## Recommended Next Steps
 
 The strongest next tasks are:
 
-1. Add the Phase 3 deploy bundle path.
-   Build validated project bundles, add remote runtime deploy persistence, hot-load active bundles, and expand the runtime screen into deploy controls.
-
-2. Make prompt release state obvious.
+1. Make prompt release state more obvious.
    Show saved version, release labels, locally published version, deployed active version, last deploy status, and rollback path so Tembric feels like a prompt control surface rather than only an editor.
+
+2. Document self-host runtime deployment.
+   Add the expected env vars, bundle persistence path, deploy token behavior, and basic Railway/Fly/Render/VPS guidance.
 
 3. Improve app integration.
    Add copy-paste examples for generic fetch, Supabase Edge Functions, and Swift against the stable runtime endpoint. Add the JS SDK after the endpoint/deploy story is stable.

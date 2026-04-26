@@ -4,6 +4,8 @@ import type {
   PromptDetail,
   PromptDraft,
   ProjectView,
+  RemoteDeployStatus,
+  RuntimeDeployResponse,
   RuntimeStatus,
   StudioStatus
 } from "./types";
@@ -149,4 +151,40 @@ export async function runPlayground(
 
 export async function getRuntimeStatus(): Promise<RuntimeStatus> {
   return parseJson(await fetch("/api/runtime/status"));
+}
+
+export async function deployProject(input: {
+  remoteRuntimeUrl: string;
+  deployToken: string;
+}): Promise<RuntimeDeployResponse> {
+  return parseJson(
+    await fetch("/api/deploy", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        remote_runtime_url: input.remoteRuntimeUrl,
+        deploy_token: input.deployToken
+      })
+    })
+  );
+}
+
+export async function getRemoteDeployStatus(input: {
+  remoteRuntimeUrl: string;
+  deployToken: string;
+}): Promise<RemoteDeployStatus> {
+  return parseJson(
+    await fetch("/api/deploy/status", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        remote_runtime_url: input.remoteRuntimeUrl,
+        deploy_token: input.deployToken
+      })
+    })
+  );
 }
