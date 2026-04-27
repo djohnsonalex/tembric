@@ -312,7 +312,7 @@ interface RuntimeBundleSummaryView {
 
 interface RemoteDeployStatusView {
   ok: boolean;
-  active_source: "project" | "bundle";
+  active_source: "project" | "bundle" | "none";
   project_root: string | null;
   bundle_path: string | null;
   bundle: RuntimeBundleSummaryView | null;
@@ -321,7 +321,7 @@ interface RemoteDeployStatusView {
 interface ReleaseRemoteState {
   checked: boolean;
   error: string | null;
-  active_source: "project" | "bundle" | null;
+  active_source: "project" | "bundle" | "none" | null;
   project_root: string | null;
   bundle_path: string | null;
   bundle: RuntimeBundleSummaryView | null;
@@ -360,7 +360,11 @@ function normalizeRemoteDeployStatus(value: unknown): RemoteDeployStatusView | n
     return null;
   }
 
-  const activeSource = value.active_source === "bundle" ? "bundle" : "project";
+  const activeSource = value.active_source === "bundle"
+    ? "bundle"
+    : value.active_source === "none"
+      ? "none"
+      : "project";
   const bundle = isObjectRecord(value.bundle) ? value.bundle : null;
 
   return {

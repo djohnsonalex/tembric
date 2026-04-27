@@ -12,6 +12,8 @@ It starts local: prompts live in portable project files, use direct provider key
 - [V1 Tech Implementation Spec](docs/v1-tech-implementation-spec.md)
 - [V1 Design System](docs/v1-design-system.md)
 - [Current State](docs/current-state.md)
+- [Self-Hosting The Runtime](docs/self-hosting.md)
+- [App Integration](docs/app-integration.md)
 - [Decision Records](docs/decisions/README.md)
 
 ## Current Repo Shape
@@ -79,6 +81,12 @@ To run the initial studio workflow locally:
 5. Open the Vite URL, usually `http://127.0.0.1:4312`.
 
 The studio UI proxies `/api` requests to `apps/studio-server`, and studio-server proxies playground runs to `apps/runtime`.
+
+## Self-Hosted Runtime Path
+
+The deployable runtime is Docker-first for V1. See [Self-Hosting The Runtime](docs/self-hosting.md) for the generic Docker path, required env vars, bundle persistence model, and deploy-token behavior.
+
+Apps call the runtime through the stable prompt execution endpoint. See [App Integration](docs/app-integration.md) for `curl`, JavaScript/TypeScript `fetch`, and Python examples.
 
 ## Current Implementation Direction
 

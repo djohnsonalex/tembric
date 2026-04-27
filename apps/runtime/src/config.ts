@@ -13,6 +13,9 @@ import {
   loadRuntimeBundleFromDiskIfExistsSync,
   resolveDefaultRuntimeBundlePath
 } from "./deploy/bundle-store.js";
+import { RuntimeRouteError } from "./errors.js";
+
+export type RuntimeMode = "project" | "bundle";
 
 export interface RuntimeBundleActivation {
   bundle: RuntimeBundle;
@@ -20,7 +23,7 @@ export interface RuntimeBundleActivation {
 }
 
 export interface RuntimeDeployStatus {
-  active_source: "project" | "bundle";
+  active_source: "project" | "bundle" | "none";
   project_root: string | null;
   bundle: RuntimeBundle | null;
   bundle_path: string | null;
@@ -28,6 +31,7 @@ export interface RuntimeDeployStatus {
 }
 
 export interface RuntimeState {
+  getMode(): RuntimeMode;
   getProjectRoot(): string | undefined;
   setProjectRoot(projectRoot: string): void;
   loadActiveProject(): Promise<LoadedProject>;
@@ -36,6 +40,7 @@ export interface RuntimeState {
 }
 
 export interface RuntimeOptions {
+  mode: RuntimeMode;
   runtimeState: RuntimeState;
   providerRegistry: ProviderRegistry;
   deploy: {
@@ -50,7 +55,8 @@ export function resolveDefaultProjectRoot(): string {
 
 export function createRuntimeState(
   initialProjectRoot: string,
-  initialBundleActivation?: RuntimeBundleActivation
+  initialBundleActivation?: RuntimeBundleActivation,
+  mode: RuntimeMode = "project"
 ): RuntimeState {
   let source:
     | {
@@ -63,6 +69,9 @@ export function createRuntimeState(
         project: LoadedProject;
         bundlePath?: string;
         activatedAt: string;
+      }
+    | {
+        kind: "empty_bundle";
       } = initialBundleActivation
         ? {
             kind: "bundle",
@@ -73,16 +82,31 @@ export function createRuntimeState(
               : {}),
             activatedAt: new Date().toISOString()
           }
+        : mode === "bundle"
+          ? {
+              kind: "empty_bundle"
+            }
         : {
             kind: "project",
             projectRoot: path.resolve(initialProjectRoot)
           };
 
   return {
+    getMode() {
+      return mode;
+    },
     getProjectRoot() {
       return source.kind === "project" ? source.projectRoot : undefined;
     },
     setProjectRoot(nextProjectRoot: string) {
+      if (mode === "bundle") {
+        throw new RuntimeRouteError(
+          "PROJECT_MODE_DISABLED",
+          "Project path switching is disabled when TEMBRIC_RUNTIME_MODE is set to bundle.",
+          403
+        );
+      }
+
       source = {
         kind: "project",
         projectRoot: path.resolve(nextProjectRoot)
@@ -91,6 +115,14 @@ export function createRuntimeState(
     async loadActiveProject() {
       if (source.kind === "bundle") {
         return source.project;
+      }
+
+      if (source.kind === "empty_bundle") {
+        throw new RuntimeRouteError(
+          "NO_ACTIVE_BUNDLE",
+          "No active runtime bundle is loaded. Deploy a bundle before running prompts.",
+          503
+        );
       }
 
       return loadProject(source.projectRoot);
@@ -117,9 +149,19 @@ export function createRuntimeState(
         };
       }
 
+      if (source.kind === "project") {
+        return {
+          active_source: "project",
+          project_root: source.projectRoot,
+          bundle: null,
+          bundle_path: null,
+          activated_at: null
+        };
+      }
+
       return {
-        active_source: "project",
-        project_root: source.projectRoot,
+        active_source: "none",
+        project_root: null,
         bundle: null,
         bundle_path: null,
         activated_at: null
@@ -128,15 +170,29 @@ export function createRuntimeState(
   };
 }
 
+export function resolveRuntimeMode(value: string | undefined = process.env.TEMBRIC_RUNTIME_MODE): RuntimeMode {
+  if (!value) {
+    return "project";
+  }
+
+  if (value === "project" || value === "bundle") {
+    return value;
+  }
+
+  throw new Error(`TEMBRIC_RUNTIME_MODE must be "project" or "bundle", received "${value}".`);
+}
+
 export interface CreateRuntimeOptionsInput {
   projectRoot?: string;
   runtimeState?: RuntimeState;
   providerRegistry?: ProviderRegistry;
   bundlePath?: string;
   deployToken?: string;
+  runtimeMode?: RuntimeMode;
 }
 
 export function createRuntimeOptions(input: CreateRuntimeOptionsInput = {}): RuntimeOptions {
+  const mode = input.runtimeMode ?? resolveRuntimeMode();
   const projectRoot = input.projectRoot
     ?? (process.env.TEMBRIC_PROJECT_PATH
       ? path.resolve(process.env.TEMBRIC_PROJECT_PATH)
@@ -148,6 +204,7 @@ export function createRuntimeOptions(input: CreateRuntimeOptionsInput = {}): Run
   const deployToken = input.deployToken ?? process.env.TEMBRIC_DEPLOY_TOKEN;
 
   return {
+    mode,
     runtimeState: input.runtimeState
       ?? createRuntimeState(
         projectRoot,
@@ -156,7 +213,8 @@ export function createRuntimeOptions(input: CreateRuntimeOptionsInput = {}): Run
               bundle: persistedBundle,
               bundlePath
             }
-          : undefined
+          : undefined,
+        mode
       ),
     providerRegistry: input.providerRegistry ?? createProviderRegistry([new OpenAIAdapter()]),
     deploy: {

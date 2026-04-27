@@ -45,3 +45,4 @@ Use sequential, kebab-case filenames:
 - [0003 V1 Build Baseline](0003-v1-build-baseline.md)
 - [0004 Phase 2 Studio Baseline](0004-phase-2-studio-baseline.md)
 - [0005 Positioning And Build Priority Refinement](0005-positioning-and-build-priority-refinement.md)
+- [0006 Docker-First Runtime Deployment](0006-docker-first-runtime-deployment.md)

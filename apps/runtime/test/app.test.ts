@@ -417,6 +417,170 @@ describe("runtime app", () => {
     }
   });
 
+  it("boots in empty bundle mode and only serves prompts after deploy", async () => {
+    const tempProject = await createTempProject({
+      slug: "bundle-mode-prompt",
+      name: "Bundle mode prompt",
+      model: "gpt-5-mini"
+    });
+    const tempRuntimeRoot = await mkdtemp(path.join(tmpdir(), "tembric-runtime-empty-bundle-"));
+    const bundlePath = path.join(tempRuntimeRoot, "bundle.json");
+    const project = await loadProject(tempProject.root);
+    const bundle = buildRuntimeBundle(project, {
+      createdAt: new Date("2026-04-26T00:00:00.000Z")
+    });
+    const tempApp = createApp({
+      runtimeMode: "bundle",
+      bundlePath,
+      deployToken: "deploy-secret",
+      providerRegistry: createProviderRegistry([fakeProvider])
+    });
+
+    try {
+      const healthResponse = await tempApp.inject({
+        method: "GET",
+        url: "/health"
+      });
+
+      expect(healthResponse.statusCode).toBe(200);
+      expect(healthResponse.json()).toEqual({ ok: true });
+
+      const emptyStatusResponse = await tempApp.inject({
+        method: "GET",
+        url: "/internal/deploy/status",
+        headers: {
+          authorization: "Bearer deploy-secret"
+        }
+      });
+
+      expect(emptyStatusResponse.statusCode).toBe(200);
+      expect(emptyStatusResponse.json()).toMatchObject({
+        ok: true,
+        active_source: "none",
+        project_root: null,
+        bundle_path: bundlePath,
+        bundle: null
+      });
+
+      const runBeforeDeployResponse = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/bundle-mode-prompt/run",
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(runBeforeDeployResponse.statusCode).toBe(503);
+      expect(runBeforeDeployResponse.json()).toEqual({
+        error: {
+          code: "NO_ACTIVE_BUNDLE",
+          message: "No active runtime bundle is loaded. Deploy a bundle before running prompts."
+        }
+      });
+
+      const playgroundResponse = await tempApp.inject({
+        method: "POST",
+        url: "/internal/run-version",
+        payload: {
+          prompt_version: {
+            slug: "draft-prompt",
+            name: "Draft prompt",
+            system_prompt: "You are a concise product analyst.",
+            user_template: "Summarize this:\n\n{{feedback_text}}",
+            variables_schema: {
+              type: "object",
+              properties: {
+                feedback_text: {
+                  type: "string"
+                }
+              },
+              required: ["feedback_text"]
+            },
+            model_config: {
+              target: {
+                kind: "direct",
+                provider: "openai"
+              },
+              model: "gpt-5-mini",
+              max_tokens: 400
+            },
+            output_schema: null
+          },
+          variables: {
+            feedback_text: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(playgroundResponse.statusCode).toBe(403);
+      expect(playgroundResponse.json()).toEqual({
+        error: {
+          code: "PLAYGROUND_EXECUTION_DISABLED",
+          message: "Draft playground execution is disabled when TEMBRIC_RUNTIME_MODE is set to bundle."
+        }
+      });
+
+      const projectSwitchResponse = await tempApp.inject({
+        method: "POST",
+        url: "/internal/runtime/project",
+        payload: {
+          project_root: tempProject.root
+        }
+      });
+
+      expect(projectSwitchResponse.statusCode).toBe(403);
+      expect(projectSwitchResponse.json()).toEqual({
+        error: {
+          code: "PROJECT_MODE_DISABLED",
+          message: "Project path switching is disabled when TEMBRIC_RUNTIME_MODE is set to bundle."
+        }
+      });
+
+      const deployResponse = await tempApp.inject({
+        method: "POST",
+        url: "/internal/deploy",
+        headers: {
+          authorization: "Bearer deploy-secret"
+        },
+        payload: bundle
+      });
+
+      expect(deployResponse.statusCode).toBe(200);
+      expect(deployResponse.json()).toMatchObject({
+        ok: true,
+        bundle: {
+          bundle_id: bundle.bundle_id,
+          project_id: "temp-project",
+          prompt_count: 1
+        }
+      });
+
+      const runAfterDeployResponse = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/bundle-mode-prompt/run",
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(runAfterDeployResponse.statusCode).toBe(200);
+      expect(runAfterDeployResponse.json()).toMatchObject({
+        prompt: {
+          slug: "bundle-mode-prompt",
+          version: 1
+        }
+      });
+    } finally {
+      await tempApp.close();
+      await rm(tempProject.root, { recursive: true, force: true });
+      await rm(tempRuntimeRoot, { recursive: true, force: true });
+    }
+  });
+
   it("returns a validation error when required variables are missing", async () => {
     const response = await app.inject({
       method: "POST",

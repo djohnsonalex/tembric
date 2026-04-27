@@ -932,6 +932,14 @@ Store on disk as `bundle.json`.
 - hydrate in-memory prompt registry
 - serve requests
 
+For deployed runtimes, V1 uses explicit bundle mode:
+
+```
+TEMBRIC_RUNTIME_MODE=bundle
+```
+
+In bundle mode, the runtime may boot without an active bundle. Health checks still pass and token-protected deploy endpoints remain available, but public prompt execution returns a clear `NO_ACTIVE_BUNDLE` error until the first bundle is deployed. Local studio-only internal endpoints for draft execution and project path switching are disabled in bundle mode.
+
 ## Runtime deploy behavior
 
 - receive new bundle

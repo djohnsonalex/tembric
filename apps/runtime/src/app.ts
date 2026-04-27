@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 
 import {
   createRuntimeOptions,
+  type RuntimeMode,
   type RuntimeOptions,
   type RuntimeState
 } from "./config.js";
@@ -18,6 +19,7 @@ export interface CreateRuntimeAppOptions {
   providerRegistry?: RuntimeOptions["providerRegistry"];
   bundlePath?: string;
   deployToken?: string;
+  runtimeMode?: RuntimeMode;
 }
 
 export function createApp(options: CreateRuntimeAppOptions = {}): FastifyInstance {

@@ -8,7 +8,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Last Updated
 
-2026-04-26
+2026-04-27
 
 ## Current Implementation Status
 
@@ -30,6 +30,8 @@ Implemented:
 - `examples/starter-project` with:
   - `summarize-feedback` text-output prompt
   - `classify-ticket` structured-output prompt
+- root Docker runtime packaging for the deployable runtime
+- generic self-hosting and app-integration docs
 
 Runtime behavior currently implemented:
 
@@ -39,9 +41,14 @@ Runtime behavior currently implemented:
 - `POST /internal/runtime/project` for syncing the local runtime to the currently open studio project
 - `POST /internal/deploy` for authenticated remote bundle deploys
 - `GET /internal/deploy/status` for authenticated active bundle status
+- explicit runtime modes:
+  - `project` mode for local project-file development
+  - `bundle` mode for deployed runtimes
 - load project from disk
 - load a persisted runtime bundle from disk on startup when present
+- boot in bundle mode without an active bundle and return `NO_ACTIVE_BUNDLE` for public execution until first deploy
 - persist deployed bundles to `bundle.json` and hot-activate them in memory
+- disable studio-only internal draft execution and project path switching in bundle mode
 - resolve published prompt version
 - validate input variables against prompt JSON Schema
 - render `{{variable}}` templates
@@ -99,6 +106,26 @@ Also verified for the release-control slice:
 - `pnpm --filter @tembric/studio run typecheck`
 - `pnpm --filter @tembric/studio-server run test`
 
+Also verified for the self-host runtime slice:
+
+- `pnpm --filter @tembric/runtime run typecheck`
+- `pnpm --filter @tembric/runtime run test`
+- `pnpm build`
+- `pnpm typecheck`
+- `pnpm test`
+- `docker build -t tembric-runtime:local .`
+- Docker run in bundle mode with a persistent volume on host port `3300`
+- empty bundle-mode behavior:
+  - `GET /health` returned `{ "ok": true }`
+  - `GET /internal/deploy/status` returned `active_source: "none"`
+  - public prompt execution returned `NO_ACTIVE_BUNDLE`
+- starter-project bundle deploy into the container through `POST /internal/deploy`
+- deployed bundle status returned `active_source: "bundle"` with project `starter-project`
+- public prompt execution reached prompt variable validation after deploy
+- container restart with the same volume reloaded `/data/bundle.json` and preserved the active bundle
+
+Docker verification initially caught a Corepack signature issue in the image build. The Dockerfile now installs `pnpm@10.33.1` explicitly with npm instead of relying on Corepack activation in the Node base image.
+
 Note: `pnpm build` completed under Node.js 22.11.0, but Vite emitted a warning that it prefers Node.js 20.19+ or 22.12+.
 
 Previously verified with a live OpenAI API key on 2026-04-22:
@@ -128,6 +155,7 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - default studio-server URL for studio dev proxy: `http://127.0.0.1:4311`
 - default studio dev URL: `http://127.0.0.1:4312`
 - default runtime bundle path: `runtime-data/bundle.json`
+- runtime mode env var: `TEMBRIC_RUNTIME_MODE` (`project` for local development, `bundle` for deployed runtimes)
 - deploy token env var: `TEMBRIC_DEPLOY_TOKEN`
 - runtime data dir env var: `TEMBRIC_RUNTIME_DATA_DIR`
 - runtime bundle path override env var: `TEMBRIC_BUNDLE_PATH`
@@ -140,19 +168,22 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - no prompt folders or nested organization yet
 - only OpenAI is implemented as a real transport adapter
 - runtime loads local project files from disk per request when running in local project mode
-- deployed runtime bundles are persisted and hot-loaded, but self-hosting docs and platform templates are not implemented yet
+- deployed runtime bundles are persisted and hot-loaded
+- Docker runtime packaging has been verified locally with Docker Desktop
+- platform-specific Railway/Render/Fly/VPS guides are intentionally deferred until tested
 - deploy token is manually entered in the studio runtime view and is not stored
 - studio-managed local secret storage is not implemented
+- public prompt execution does not yet have built-in bearer-token auth; production deployments should put the runtime behind an app server, private network, or gateway/access-control layer
 
 ## Recommended Next Steps
 
 The strongest next tasks are:
 
-1. Document self-host runtime deployment.
-   Add the expected env vars, bundle persistence path, deploy token behavior, and basic Railway/Fly/Render/VPS guidance.
+1. Add tested host-specific deployment guides only after real deployment checks.
+   Railway, Render, Fly, and VPS remain good candidates, but platform docs should be added after confirming volume paths, env vars, port binding, and restart behavior.
 
-2. Improve app integration.
-   Add copy-paste examples for generic fetch, Supabase Edge Functions, and Swift against the stable runtime endpoint. Add the JS SDK after the endpoint/deploy story is stable.
+2. Decide whether to add simple public execution bearer-token support.
+   The internal deploy endpoints are token-protected, but app-facing prompt execution is currently expected to sit behind the user's app server or network boundary.
 
 3. Improve the release-control UI and studio editor UX.
    Split the current single-file React UI into focused components, add dirty-state navigation protection, replace raw variables editing with a simple variable builder, and refine last-deploy status persistence beyond the current in-session/remote bundle state.

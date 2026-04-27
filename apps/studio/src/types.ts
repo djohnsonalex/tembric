@@ -93,7 +93,7 @@ export interface RuntimeDeployResponse {
 
 export interface RemoteDeployStatus {
   ok: boolean;
-  active_source: "project" | "bundle";
+  active_source: "project" | "bundle" | "none";
   project_root: string | null;
   bundle_path: string | null;
   bundle: RuntimeBundleSummary | null;
@@ -137,7 +137,7 @@ export interface ReleaseStatus {
   remote: {
     checked: boolean;
     error: string | null;
-    active_source: "project" | "bundle" | null;
+    active_source: "project" | "bundle" | "none" | null;
     project_root: string | null;
     bundle_path: string | null;
     bundle: RuntimeBundleSummary | null;

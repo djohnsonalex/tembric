@@ -43,6 +43,17 @@ export function registerInternalRunVersionRoute(app: FastifyInstance, options: R
       }
     },
     async (request, reply) => {
+      if (options.mode === "bundle") {
+        return respondWithRuntimeError(
+          reply,
+          new RuntimeRouteError(
+            "PLAYGROUND_EXECUTION_DISABLED",
+            "Draft playground execution is disabled when TEMBRIC_RUNTIME_MODE is set to bundle.",
+            403
+          )
+        );
+      }
+
       const validatedPromptVersion = validatePromptDraft(request.body.prompt_version);
 
       if (!validatedPromptVersion.ok) {
