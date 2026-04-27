@@ -43,6 +43,9 @@ export interface RuntimeOptions {
   mode: RuntimeMode;
   runtimeState: RuntimeState;
   providerRegistry: ProviderRegistry;
+  execution: {
+    executionToken?: string;
+  };
   deploy: {
     bundlePath: string;
     deployToken?: string;
@@ -188,6 +191,7 @@ export interface CreateRuntimeOptionsInput {
   providerRegistry?: ProviderRegistry;
   bundlePath?: string;
   deployToken?: string;
+  executionToken?: string;
   runtimeMode?: RuntimeMode;
 }
 
@@ -202,6 +206,7 @@ export function createRuntimeOptions(input: CreateRuntimeOptionsInput = {}): Run
     ? undefined
     : loadRuntimeBundleFromDiskIfExistsSync(bundlePath);
   const deployToken = input.deployToken ?? process.env.TEMBRIC_DEPLOY_TOKEN;
+  const executionToken = input.executionToken ?? process.env.TEMBRIC_EXECUTION_TOKEN;
 
   return {
     mode,
@@ -217,6 +222,9 @@ export function createRuntimeOptions(input: CreateRuntimeOptionsInput = {}): Run
         mode
       ),
     providerRegistry: input.providerRegistry ?? createProviderRegistry([new OpenAIAdapter()]),
+    execution: {
+      ...(executionToken ? { executionToken } : {})
+    },
     deploy: {
       bundlePath,
       ...(deployToken ? { deployToken } : {})

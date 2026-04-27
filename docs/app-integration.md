@@ -56,13 +56,20 @@ These examples are intentionally raw. A JS SDK can come later after the endpoint
 
 ## Security Note
 
-The public execution endpoint does not currently include built-in app-user authentication. For production, prefer calling Tembric from a server-side route, worker, function, or private network boundary instead of directly from an untrusted browser or mobile client.
+If the runtime has `TEMBRIC_EXECUTION_TOKEN` set, include:
+
+```txt
+Authorization: Bearer <TEMBRIC_EXECUTION_TOKEN>
+```
+
+This is a runtime guard, not app-user authentication. For production, prefer calling Tembric from a server-side route, worker, function, or private network boundary instead of directly from an untrusted browser or mobile client. Do not expose the execution token in browser or mobile apps.
 
 ## curl
 
 ```sh
 curl -X POST "http://127.0.0.1:3000/v1/prompts/summarize-feedback/run" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TEMBRIC_EXECUTION_TOKEN" \
   -d '{
     "variables": {
       "feedback_text": "Users are confused by onboarding."
@@ -76,11 +83,13 @@ Use this from server-side JavaScript or TypeScript, such as a Node server, Next.
 
 ```ts
 const tembricBaseUrl = process.env.TEMBRIC_RUNTIME_URL ?? "http://127.0.0.1:3000";
+const tembricExecutionToken = process.env.TEMBRIC_EXECUTION_TOKEN;
 
 const response = await fetch(`${tembricBaseUrl}/v1/prompts/summarize-feedback/run`, {
   method: "POST",
   headers: {
-    "Content-Type": "application/json"
+    "Content-Type": "application/json",
+    ...(tembricExecutionToken ? { Authorization: `Bearer ${tembricExecutionToken}` } : {})
   },
   body: JSON.stringify({
     variables: {
@@ -106,9 +115,15 @@ import os
 import requests
 
 tembric_base_url = os.environ.get("TEMBRIC_RUNTIME_URL", "http://127.0.0.1:3000")
+tembric_execution_token = os.environ.get("TEMBRIC_EXECUTION_TOKEN")
+headers = {"Content-Type": "application/json"}
+
+if tembric_execution_token:
+    headers["Authorization"] = f"Bearer {tembric_execution_token}"
 
 response = requests.post(
     f"{tembric_base_url}/v1/prompts/summarize-feedback/run",
+    headers=headers,
     json={
         "variables": {
             "feedback_text": "Users are confused by onboarding."
@@ -138,16 +153,21 @@ import urllib.error
 import urllib.request
 
 tembric_base_url = os.environ.get("TEMBRIC_RUNTIME_URL", "http://127.0.0.1:3000")
+tembric_execution_token = os.environ.get("TEMBRIC_EXECUTION_TOKEN")
 payload = json.dumps({
     "variables": {
         "feedback_text": "Users are confused by onboarding."
     }
 }).encode("utf-8")
+headers = {"Content-Type": "application/json"}
+
+if tembric_execution_token:
+    headers["Authorization"] = f"Bearer {tembric_execution_token}"
 
 request = urllib.request.Request(
     f"{tembric_base_url}/v1/prompts/summarize-feedback/run",
     data=payload,
-    headers={"Content-Type": "application/json"},
+    headers=headers,
     method="POST",
 )
 
@@ -182,6 +202,7 @@ Common codes include:
 
 - `NO_ACTIVE_BUNDLE`
 - `PROMPT_NOT_FOUND`
+- `UNAUTHORIZED_EXECUTION`
 - `INVALID_VARIABLES`
 - `PROVIDER_CONFIGURATION_ERROR`
 - `PROVIDER_EXECUTION_ERROR`

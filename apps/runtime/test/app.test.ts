@@ -187,6 +187,104 @@ describe("runtime app", () => {
     });
   });
 
+  it("requires a bearer token for public execution when configured", async () => {
+    const providerCalls = { count: 0 };
+    const tempApp = createApp({
+      projectRoot: starterProjectRoot,
+      executionToken: "execution-secret",
+      providerRegistry: createProviderRegistry([createTrackingProvider(providerCalls)])
+    });
+
+    try {
+      const healthResponse = await tempApp.inject({
+        method: "GET",
+        url: "/health"
+      });
+
+      expect(healthResponse.statusCode).toBe(200);
+      expect(healthResponse.json()).toEqual({ ok: true });
+
+      const missingTokenResponse = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/summarize-feedback/run",
+        payload: {
+          variables: {
+            feedback_text: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(missingTokenResponse.statusCode).toBe(401);
+      expect(missingTokenResponse.json()).toEqual({
+        error: {
+          code: "UNAUTHORIZED_EXECUTION",
+          message: "Prompt execution requests must include a valid bearer token."
+        }
+      });
+
+      const wrongTokenResponse = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/summarize-feedback/run",
+        headers: {
+          authorization: "Bearer wrong-secret"
+        },
+        payload: {
+          variables: {
+            feedback_text: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(wrongTokenResponse.statusCode).toBe(401);
+      expect(wrongTokenResponse.json()).toEqual({
+        error: {
+          code: "UNAUTHORIZED_EXECUTION",
+          message: "Prompt execution requests must include a valid bearer token."
+        }
+      });
+
+      const malformedBodyResponse = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/summarize-feedback/run",
+        payload: {}
+      });
+
+      expect(malformedBodyResponse.statusCode).toBe(401);
+      expect(malformedBodyResponse.json()).toEqual({
+        error: {
+          code: "UNAUTHORIZED_EXECUTION",
+          message: "Prompt execution requests must include a valid bearer token."
+        }
+      });
+
+      expect(providerCalls.count).toBe(0);
+
+      const authorizedResponse = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/summarize-feedback/run",
+        headers: {
+          authorization: "Bearer execution-secret"
+        },
+        payload: {
+          variables: {
+            feedback_text: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(authorizedResponse.statusCode).toBe(200);
+      expect(authorizedResponse.json()).toMatchObject({
+        prompt: {
+          slug: "summarize-feedback",
+          version: 1
+        }
+      });
+      expect(providerCalls.count).toBe(1);
+    } finally {
+      await tempApp.close();
+    }
+  });
+
   it("executes an unpublished prompt draft through the internal playground endpoint", async () => {
     const response = await app.inject({
       method: "POST",

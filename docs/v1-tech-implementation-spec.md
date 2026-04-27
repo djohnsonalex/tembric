@@ -1073,9 +1073,17 @@ Do not build a tracing product in V1.
 
 ## Public runtime auth
 
-V1 may support unauthenticated runtime access if the user wants a private deployment behind their own network or app layer.
+V1 supports optional bearer-token protection for public prompt execution.
 
-If needed, simple bearer token support can be added, but it should not become a major architecture concern in V1.
+If `TEMBRIC_EXECUTION_TOKEN` is configured, `POST /v1/prompts/:slug/run` requires:
+
+```
+Authorization: Bearer <TEMBRIC_EXECUTION_TOKEN>
+```
+
+If it is not configured, public prompt execution remains open. This preserves frictionless local development and private-network deployments while giving internet-facing runtimes a simple abuse-protection guard.
+
+This is not a full app-user authentication system. Do not add user accounts, per-prompt keys, RBAC, or API-key management in V1.
 
 ---
 

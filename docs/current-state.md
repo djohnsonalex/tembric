@@ -32,6 +32,7 @@ Implemented:
   - `classify-ticket` structured-output prompt
 - root Docker runtime packaging for the deployable runtime
 - generic self-hosting and app-integration docs
+- optional runtime-wide bearer-token protection for public prompt execution
 
 Runtime behavior currently implemented:
 
@@ -49,6 +50,7 @@ Runtime behavior currently implemented:
 - boot in bundle mode without an active bundle and return `NO_ACTIVE_BUNDLE` for public execution until first deploy
 - persist deployed bundles to `bundle.json` and hot-activate them in memory
 - disable studio-only internal draft execution and project path switching in bundle mode
+- require `Authorization: Bearer <TEMBRIC_EXECUTION_TOKEN>` for public prompt execution when `TEMBRIC_EXECUTION_TOKEN` is configured
 - resolve published prompt version
 - validate input variables against prompt JSON Schema
 - render `{{variable}}` templates
@@ -106,6 +108,13 @@ Also verified for the release-control slice:
 - `pnpm --filter @tembric/studio run typecheck`
 - `pnpm --filter @tembric/studio-server run test`
 
+Also verified for the public execution token slice:
+
+- `pnpm --filter @tembric/runtime run test`
+- `pnpm --filter @tembric/runtime run typecheck`
+- `pnpm typecheck`
+- `pnpm test`
+
 Also verified for the self-host runtime slice:
 
 - `pnpm --filter @tembric/runtime run typecheck`
@@ -159,6 +168,7 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - deploy token env var: `TEMBRIC_DEPLOY_TOKEN`
 - runtime data dir env var: `TEMBRIC_RUNTIME_DATA_DIR`
 - runtime bundle path override env var: `TEMBRIC_BUNDLE_PATH`
+- optional public execution token env var: `TEMBRIC_EXECUTION_TOKEN`
 
 ## Current Limitations
 
@@ -173,7 +183,7 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - platform-specific Railway/Render/Fly/VPS guides are intentionally deferred until tested
 - deploy token is manually entered in the studio runtime view and is not stored
 - studio-managed local secret storage is not implemented
-- public prompt execution does not yet have built-in bearer-token auth; production deployments should put the runtime behind an app server, private network, or gateway/access-control layer
+- public prompt execution bearer-token auth is runtime-wide only; production deployments should still call the runtime from an app server, private network, or gateway/access-control layer rather than exposing tokens to browser or mobile clients
 
 ## Recommended Next Steps
 
@@ -182,16 +192,13 @@ The strongest next tasks are:
 1. Add tested host-specific deployment guides only after real deployment checks.
    Railway, Render, Fly, and VPS remain good candidates, but platform docs should be added after confirming volume paths, env vars, port binding, and restart behavior.
 
-2. Decide whether to add simple public execution bearer-token support.
-   The internal deploy endpoints are token-protected, but app-facing prompt execution is currently expected to sit behind the user's app server or network boundary.
-
-3. Improve the release-control UI and studio editor UX.
+2. Improve the release-control UI and studio editor UX.
    Split the current single-file React UI into focused components, add dirty-state navigation protection, replace raw variables editing with a simple variable builder, and refine last-deploy status persistence beyond the current in-session/remote bundle state.
 
-4. Expand release labels beyond the default production label only when needed.
+3. Expand release labels beyond the default production label only when needed.
    The current release-control surface compares latest saved, local production, and remote active production state. Broader label workflows should wait until a concrete V1 use case needs them.
 
-5. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
+4. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
    The capability registry and planner now exist, but only OpenAI can actually execute requests. Provider breadth should follow the release/runtime loop unless a specific integration demo requires it.
 
 ## Handoff Note

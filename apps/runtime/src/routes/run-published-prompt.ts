@@ -2,6 +2,7 @@ import { resolvePublishedPrompt } from "@tembric/core";
 import type { LoadedProject } from "@tembric/project-spec";
 import type { FastifyInstance } from "fastify";
 
+import { ensureBearerTokenAuthorized } from "../auth.js";
 import type { RuntimeOptions } from "../config.js";
 import { RuntimeRouteError } from "../errors.js";
 import {
@@ -46,10 +47,33 @@ function ensureProjectLoaded(project: LoadedProject, slug: string) {
   }
 }
 
+function ensureExecutionAuthorized(authorization: string | undefined, options: RuntimeOptions): RuntimeRouteError | undefined {
+  if (!options.execution.executionToken) {
+    return undefined;
+  }
+
+  return ensureBearerTokenAuthorized(
+    authorization,
+    options.execution.executionToken,
+    "UNAUTHORIZED_EXECUTION",
+    "Prompt execution requests must include a valid bearer token."
+  );
+}
+
 export function registerRunPublishedPromptRoute(app: FastifyInstance, options: RuntimeOptions): void {
   app.post<{ Params: RunPromptParams; Body: RunPromptBody }>(
     "/v1/prompts/:slug/run",
     {
+      preValidation: (request, reply, done) => {
+        const authorizationError = ensureExecutionAuthorized(request.headers.authorization, options);
+
+        if (authorizationError) {
+          respondWithRuntimeError(reply, authorizationError);
+          return;
+        }
+
+        done();
+      },
       schema: {
         body: runPromptBodySchema
       }

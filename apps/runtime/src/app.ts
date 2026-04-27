@@ -19,6 +19,7 @@ export interface CreateRuntimeAppOptions {
   providerRegistry?: RuntimeOptions["providerRegistry"];
   bundlePath?: string;
   deployToken?: string;
+  executionToken?: string;
   runtimeMode?: RuntimeMode;
 }
 

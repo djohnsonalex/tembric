@@ -52,6 +52,12 @@ Required for remote deploys:
 TEMBRIC_DEPLOY_TOKEN=use_a_long_random_secret
 ```
 
+Recommended for internet-facing prompt execution:
+
+```txt
+TEMBRIC_EXECUTION_TOKEN=use_a_different_long_random_secret
+```
+
 Required for prompts that use OpenAI:
 
 ```txt
@@ -99,6 +105,7 @@ docker run --rm \
   -p 3000:3000 \
   -v tembric-runtime-data:/data \
   -e TEMBRIC_DEPLOY_TOKEN=replace_with_a_long_random_secret \
+  -e TEMBRIC_EXECUTION_TOKEN=replace_with_a_different_long_random_secret \
   -e OPENAI_API_KEY=replace_with_your_openai_key \
   tembric-runtime
 ```
@@ -111,6 +118,7 @@ docker run --rm `
   -p 3000:3000 `
   -v tembric-runtime-data:/data `
   -e TEMBRIC_DEPLOY_TOKEN=replace_with_a_long_random_secret `
+  -e TEMBRIC_EXECUTION_TOKEN=replace_with_a_different_long_random_secret `
   -e OPENAI_API_KEY=replace_with_your_openai_key `
   tembric-runtime
 ```
@@ -195,12 +203,20 @@ The remote runtime does not keep bundle history in V1.
 
 `/internal/deploy` and `/internal/deploy/status` require `TEMBRIC_DEPLOY_TOKEN`.
 
+If `TEMBRIC_EXECUTION_TOKEN` is set, `POST /v1/prompts/:slug/run` requires:
+
+```txt
+Authorization: Bearer <TEMBRIC_EXECUTION_TOKEN>
+```
+
+Set this token for internet-facing runtimes unless the runtime is already protected by a private network, app server, or gateway/access-control layer. Do not expose the execution token in browser or mobile clients.
+
 In bundle mode, local studio-only endpoints are disabled:
 
 - `POST /internal/run-version`
 - `POST /internal/runtime/project`
 
-The public execution endpoint does not currently include built-in app-user authentication. For internet-facing deployments, call Tembric from your app server or put the runtime behind a private network, gateway, or app-layer access control.
+The execution token is a simple runtime guard, not app-user authentication. For internet-facing deployments, prefer calling Tembric from your app server or put the runtime behind a private network, gateway, or app-layer access control.
 
 ## Production Constraints
 

@@ -46,3 +46,4 @@ Use sequential, kebab-case filenames:
 - [0004 Phase 2 Studio Baseline](0004-phase-2-studio-baseline.md)
 - [0005 Positioning And Build Priority Refinement](0005-positioning-and-build-priority-refinement.md)
 - [0006 Docker-First Runtime Deployment](0006-docker-first-runtime-deployment.md)
+- [0007 Public Execution Token](0007-public-execution-token.md)
