@@ -599,6 +599,7 @@ code {
 }
 
 .deploy-summary,
+.deploy-preflight,
 .bundle-prompt-list {
   display: grid;
   gap: 8px;
@@ -616,7 +617,7 @@ code {
 
 .release-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1.7fr) repeat(3, minmax(92px, 0.7fr)) minmax(160px, 1.2fr);
+  grid-template-columns: minmax(180px, 1.5fr) repeat(3, minmax(112px, 0.75fr)) minmax(190px, 1.3fr);
   gap: 12px;
   align-items: center;
   border: 1px solid #e7e4da;

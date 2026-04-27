@@ -90,6 +90,20 @@ export async function createProject(input: {
   return response.project;
 }
 
+export async function updateProjectConfig(config: ProjectView["config"]): Promise<ProjectView> {
+  const response = await parseJson<{ project: ProjectView }>(
+    await fetch("/api/project/config", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(config)
+    })
+  );
+
+  return response.project;
+}
+
 export async function getPrompt(slug: string): Promise<PromptDetail> {
   const response = await parseJson<{ prompt: PromptDetail }>(await fetch(`/api/prompts/${slug}`));
   return response.prompt;

@@ -208,7 +208,6 @@ Responsibilities:
 - project spec package
 - core execution package
 - provider adapter package
-- JS SDK package
 
 ## Storage
 
@@ -281,11 +280,6 @@ tembric/
         xai.ts
         registry.ts
 
-    sdk-js/
-      src/
-        client.ts
-        types.ts
-
   examples/
     starter-project/
 
@@ -293,7 +287,7 @@ tembric/
     api.md
     project-format.md
     self-hosting.md
-    deployment.md
+    app-integration.md
 
   package.json
   pnpm-workspace.yaml
@@ -645,16 +639,14 @@ The deployable runtime is the production-serving version of the same runtime.
 
 ## Production deployment targets
 
-The runtime should be self-hostable and deployable to:
+The runtime should be self-hostable on any host that provides:
 
-- Railway
-- Fly
-- Render
-- VPS
-- AWS
-- similar hosts
+- Docker or compatible container execution
+- HTTP ingress
+- environment variables for provider keys and runtime tokens
+- persistent disk or volume storage for the active bundle
 
-Do not require a specific platform.
+Do not require a specific platform. Host-specific deployment guides are not required for V1; the V1 documentation should provide a clear Docker-first, host-neutral self-hosting path. Platform-specific guides may be added later only after they are tested and clearly helpful.
 
 ---
 
@@ -978,36 +970,25 @@ A file-and-bundle architecture is enough to prove the product.
 
 ---
 
-# SDK
+# App integration
 
-Provide a small JavaScript SDK in V1.
+Do not ship a JavaScript SDK in V1.
 
-## Required methods
-
-- `run(slug, variables)`
-- `health()`
-
-Example:
+V1 app integration should use the stable raw HTTP endpoint directly:
 
 ```
-import {PromptStudioClient }from"@promptstudio/sdk-js";
-
-constclient=newPromptStudioClient({
-  baseUrl:"http://localhost:4310"
-});
-
-constresult=awaitclient.run("summarize-feedback", {
-  feedback_text:"Users are confused by onboarding."
-});
+POST /v1/prompts/:slug/run
 ```
 
-## Also provide examples for
+Provide copy-paste examples for:
 
-- generic fetch
-- Supabase Edge Functions
-- Swift
+- `curl`
+- server-side JavaScript / TypeScript `fetch`
+- Python HTTP calls
 
-The goal is copy-paste usability, not a huge SDK surface.
+Supabase Edge Function and Swift snippets are not V1 targets. They may be added later as optional examples if user demand makes them worthwhile.
+
+The goal is copy-paste usability through a simple endpoint contract, not an SDK surface.
 
 ---
 
@@ -1120,14 +1101,12 @@ This is not a full app-user authentication system. Do not add user accounts, per
 
 ## Phase 4
 
-- add JS SDK
-- add copy-paste examples
-- improve app-integration snippets for generic fetch, Supabase Edge Functions, and Swift
+- add Anthropic, Google, and xAI direct transport adapters
+- add and verify copy-paste examples for `curl`, server-side JavaScript / TypeScript `fetch`, and Python HTTP calls
 - polish errors and DX
 
 ## Phase 5
 
-- add Anthropic, Google, and xAI direct adapters
 - improve local credential storage
 - improve the studio editor UX
 

@@ -157,7 +157,7 @@ This matters because the product is not just a prompt editor. It is meant to pow
 
 **3. Deployable runtime for production**
 
-A lightweight runtime server the user can deploy anywhere:
+A lightweight runtime server the user can deploy on any host that supports containers, HTTP ingress, environment variables, and persistent storage:
 
 - Railway
 - Fly
@@ -249,10 +249,9 @@ Ship only the minimum primitives needed to prove the job:
 - routing stays basic and understandable: selected provider and model, local versus cloud, and maybe simple fallback later
 
 **Copy-paste integrations**
-- JavaScript
-- Swift
-- generic fetch
-- Supabase Edge Functions
+- generic HTTP / fetch
+- server-side JavaScript / TypeScript
+- Python
 - "paste this into Cursor / Claude Code / Codex"
 
 That is enough to prove the core job.

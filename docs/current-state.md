@@ -90,9 +90,12 @@ Studio UI behavior currently implemented:
 - prompt editor for metadata, system prompt, user template, schemas, and model config
 - playground with schema-derived variable inputs and raw JSON fallback
 - versions view with load, publish, rollback, local-production, and remote-active release badges
-- release/runtime view with local endpoint snippet, remote runtime URL, deploy token entry, deploy action, remote status check, active bundle summary, and a release-state table across latest saved, local production, and remote active versions
+- release/runtime view with local endpoint snippet, deployed runtime URL, deploy token entry, deploy action, runtime status check, active bundle summary, and a release-state table across latest saved, published locally, and deployed runtime versions
 - context rail release summary for the selected prompt
 - settings view with project and provider-key status
+- clearer deployed-runtime language in the release/runtime UI, with user-facing status labels for live, deploy-needed, unpublished-version, not-deployed, runtime-not-checked, runtime-serving-another-project, and deployed-version-not-found-locally states
+- dirty-state protection for prompt draft edits when switching prompts, opening/creating projects, loading saved versions, publishing saved versions, deploying, or closing/reloading the browser tab
+- workflow-critical studio UI component boundaries for shared primitives, release status labeling, the release/runtime screen, and the context rail
 
 ## Verification Status
 
@@ -114,6 +117,14 @@ Also verified for the public execution token slice:
 - `pnpm --filter @tembric/runtime run typecheck`
 - `pnpm typecheck`
 - `pnpm test`
+
+Also verified for the release/runtime studio UX polish slice:
+
+- `pnpm --filter @tembric/studio run typecheck`
+- `pnpm --filter @tembric/studio-server run typecheck`
+- `pnpm --filter @tembric/studio-server run test`
+- `pnpm --filter @tembric/studio run test` (no studio test files currently)
+- `pnpm --filter @tembric/studio run build`
 
 Also verified for the self-host runtime slice:
 
@@ -172,7 +183,7 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 
 ## Current Limitations
 
-- studio UI is an initial workflow slice, not a polished componentized app
+- studio UI is partially componentized around the release/runtime workflow, but editor, playground, versions, and project-home screens still live in the main app file
 - prompt drafts are browser/local request state only and are not persisted until saved as versions
 - prompt variables use raw JSON Schema editing with basic generated playground inputs
 - no prompt folders or nested organization yet
@@ -180,26 +191,27 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - runtime loads local project files from disk per request when running in local project mode
 - deployed runtime bundles are persisted and hot-loaded
 - Docker runtime packaging has been verified locally with Docker Desktop
-- platform-specific Railway/Render/Fly/VPS guides are intentionally deferred until tested
-- deploy token is manually entered in the studio runtime view and is not stored
+- host-specific Railway/Render/Fly/VPS guides are not required for V1; the V1 path is the generic Docker-first self-hosting guide
+- deployed runtime URL is saved in project config after deploy and successful runtime checks; deploy token is manually entered in the studio runtime view and is not stored
 - studio-managed local secret storage is not implemented
+- V1 app integration uses raw HTTP examples rather than a JavaScript SDK
 - public prompt execution bearer-token auth is runtime-wide only; production deployments should still call the runtime from an app server, private network, or gateway/access-control layer rather than exposing tokens to browser or mobile clients
 
 ## Recommended Next Steps
 
 The strongest next tasks are:
 
-1. Add tested host-specific deployment guides only after real deployment checks.
-   Railway, Render, Fly, and VPS remain good candidates, but platform docs should be added after confirming volume paths, env vars, port binding, and restart behavior.
+1. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
+   The capability registry and planner now exist, but only OpenAI can actually execute requests. The remaining direct provider transports are part of the V1 shipping target.
 
-2. Improve the release-control UI and studio editor UX.
-   Split the current single-file React UI into focused components, add dirty-state navigation protection, replace raw variables editing with a simple variable builder, and refine last-deploy status persistence beyond the current in-session/remote bundle state.
+2. Improve the remaining studio editor UX.
+   The release/runtime surface now has clearer deployed-runtime language, dirty-state protection, and targeted component boundaries. Next editor work should replace raw variables editing with a simple variable builder, continue extracting editor/playground screens from the main app file, and refine last-deploy status persistence beyond the current in-session/runtime-derived state.
 
-3. Expand release labels beyond the default production label only when needed.
+3. Finish V1 release-path documentation and verification.
+   The docs should keep the Docker-first self-hosting path host-neutral, cover the full create -> test -> publish -> deploy -> execute -> rollback flow, and use raw HTTP integration examples. Host-specific guides, a JavaScript SDK, Supabase Edge Function snippets, and Swift snippets are outside the V1 target.
+
+4. Expand release labels beyond the default production label only when needed.
    The current release-control surface compares latest saved, local production, and remote active production state. Broader label workflows should wait until a concrete V1 use case needs them.
-
-4. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
-   The capability registry and planner now exist, but only OpenAI can actually execute requests. Provider breadth should follow the release/runtime loop unless a specific integration demo requires it.
 
 ## Handoff Note
 

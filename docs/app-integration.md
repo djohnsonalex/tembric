@@ -52,7 +52,7 @@ Response shape:
 }
 ```
 
-These examples are intentionally raw. A JS SDK can come later after the endpoint and deploy workflow are stable.
+These examples are intentionally raw. V1 does not include a JavaScript SDK; apps should call the stable HTTP endpoint directly.
 
 ## Security Note
 

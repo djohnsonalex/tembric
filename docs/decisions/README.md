@@ -47,3 +47,4 @@ Use sequential, kebab-case filenames:
 - [0005 Positioning And Build Priority Refinement](0005-positioning-and-build-priority-refinement.md)
 - [0006 Docker-First Runtime Deployment](0006-docker-first-runtime-deployment.md)
 - [0007 Public Execution Token](0007-public-execution-token.md)
+- [0008 V1 Scope Correction](0008-v1-scope-correction.md)

@@ -90,4 +90,6 @@ Apps call the runtime through the stable prompt execution endpoint. See [App Int
 
 ## Current Implementation Direction
 
-The repo is currently shifting from the accepted Phase 2 studio baseline toward the prompt release/runtime loop. Remote deploy flow and app integration are the next strategic priorities; `packages/sdk-js`, prompt folders, and hosted collaboration remain deferred unless they directly support that loop.
+The repo now has the core release/runtime loop in place: local prompt authoring, version publishing, runtime-backed testing, validated bundle deploys, deployed-state visibility, and Docker-first runtime packaging.
+
+The remaining V1 priorities are direct Anthropic, Google/Gemini, and xAI/Grok transports, remaining studio editor UX work, and final release-path verification. V1 uses raw HTTP integration examples instead of a JavaScript SDK, and it does not require host-specific deployment guides. Prompt folders, hosted collaboration, broader workflow features, Supabase Edge Function snippets, and Swift snippets remain outside the V1 target.

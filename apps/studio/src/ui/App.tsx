@@ -1,9 +1,7 @@
 import {
   useEffect,
   useMemo,
-  useState,
-  type ButtonHTMLAttributes,
-  type ReactNode
+  useState
 } from "react";
 
 import {
@@ -19,7 +17,8 @@ import {
   pickFolder,
   publishPromptVersion,
   runPlayground,
-  savePromptVersion
+  savePromptVersion,
+  updateProjectConfig
 } from "../api";
 import type {
   PlaygroundResult,
@@ -30,13 +29,17 @@ import type {
   ProjectView,
   ProviderName,
   ReleasePromptState,
-  ReleaseStateKind,
   ReleaseStatus,
   RemoteDeployStatus,
   RuntimeDeployResponse,
   RuntimeStatus,
   StudioStatus
 } from "../types";
+import { ContextRail } from "./context-rail";
+import { formatJson, formatVersion, getEndpoint } from "./format";
+import { Badge, Button, StatusStrip } from "./primitives";
+import { ReleaseStateBadge } from "./release-state";
+import { RuntimeView } from "./runtime-view";
 
 type View = "home" | "project" | "editor" | "playground" | "versions" | "runtime" | "settings";
 type ModelConfigPatch = Omit<Partial<PromptDraft["model_config"]>, "temperature" | "max_tokens"> & {
@@ -94,10 +97,6 @@ function draftFromVersion(version: PromptVersion): PromptDraft {
   };
 }
 
-function formatJson(value: unknown): string {
-  return JSON.stringify(value, null, 2);
-}
-
 function parseJsonObject(label: string, value: string): Record<string, unknown> {
   const parsed = JSON.parse(value) as unknown;
 
@@ -130,52 +129,6 @@ function buildVariablesFromSchema(schema: Record<string, unknown>): Record<strin
   return Object.fromEntries(getSchemaProperties(schema).map((property) => [property, ""]));
 }
 
-function getEndpoint(runtimeUrl: string | undefined, slug: string | undefined): string {
-  if (!runtimeUrl || !slug) {
-    return "Open a project and select a prompt to see the endpoint.";
-  }
-
-  return `${runtimeUrl.replace(/\/$/, "")}/v1/prompts/${slug}/run`;
-}
-
-function formatVersion(version: number | null | undefined): string {
-  return typeof version === "number" && version > 0 ? `v${version}` : "Unknown";
-}
-
-function getReleaseStateLabel(state: ReleaseStateKind): string {
-  switch (state) {
-    case "live":
-      return "Live";
-    case "draft_newer":
-      return "Draft newer";
-    case "ready_to_deploy":
-      return "Ready to deploy";
-    case "not_deployed":
-      return "Not deployed";
-    case "remote_unknown":
-      return "Remote unknown";
-    case "wrong_remote_project":
-      return "Wrong remote project";
-    case "remote_ahead":
-      return "Remote ahead";
-  }
-}
-
-function getReleaseStateTone(state: ReleaseStateKind): "neutral" | "success" | "warning" | "danger" {
-  switch (state) {
-    case "live":
-      return "success";
-    case "ready_to_deploy":
-    case "draft_newer":
-    case "not_deployed":
-    case "remote_unknown":
-      return "warning";
-    case "wrong_remote_project":
-    case "remote_ahead":
-      return "danger";
-  }
-}
-
 function slugifyProjectName(name: string): string {
   return name
     .trim()
@@ -195,6 +148,22 @@ function joinDisplayPath(parentDirectory: string, childDirectory: string): strin
 
   const separator = trimmedParentDirectory.includes("\\") ? "\\" : "/";
   return `${trimmedParentDirectory}${separator}${childDirectory}`;
+}
+
+function normalizeRuntimeUrl(runtimeUrl: string): string {
+  return runtimeUrl.trim().replace(/\/+$/, "");
+}
+
+function formatSessionTimestamp(): string {
+  return new Date().toLocaleString();
+}
+
+function getDraftSnapshotKey(input: {
+  draft: PromptDraft;
+  schemaText: string;
+  outputSchemaText: string;
+}): string {
+  return JSON.stringify(input);
 }
 
 function isGpt5TemperatureUnsupported(draft: PromptDraft): boolean {
@@ -237,21 +206,6 @@ function applyModelConfigPatch(
   return next;
 }
 
-function Badge({ tone = "neutral", children }: { tone?: "neutral" | "success" | "warning" | "danger"; children: ReactNode }) {
-  return <span className={`badge badge-${tone}`}>{children}</span>;
-}
-
-function ReleaseStateBadge({ state }: { state: ReleaseStateKind }) {
-  return <Badge tone={getReleaseStateTone(state)}>{getReleaseStateLabel(state)}</Badge>;
-}
-
-function Button({
-  variant = "secondary",
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
-  return <button {...props} className={`button button-${variant} ${props.className ?? ""}`} />;
-}
-
 export function App() {
   const [view, setView] = useState<View>("home");
   const [status, setStatus] = useState<StudioStatus | null>(null);
@@ -262,11 +216,18 @@ export function App() {
   const [deployResult, setDeployResult] = useState<RuntimeDeployResponse | null>(null);
   const [remoteDeployStatus, setRemoteDeployStatus] = useState<RemoteDeployStatus | null>(null);
   const [releaseStatus, setReleaseStatus] = useState<ReleaseStatus | null>(null);
+  const [lastRuntimeCheckedAt, setLastRuntimeCheckedAt] = useState<string | null>(null);
+  const [lastRuntimeDeployedAt, setLastRuntimeDeployedAt] = useState<string | null>(null);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<PromptDetail | null>(null);
   const [draft, setDraft] = useState<PromptDraft>(cloneDraft(defaultDraft));
   const [schemaText, setSchemaText] = useState(formatJson(defaultVariablesSchema));
   const [outputSchemaText, setOutputSchemaText] = useState("");
+  const [draftBaselineKey, setDraftBaselineKey] = useState(() => getDraftSnapshotKey({
+    draft: cloneDraft(defaultDraft),
+    schemaText: formatJson(defaultVariablesSchema),
+    outputSchemaText: ""
+  }));
   const [playgroundVariables, setPlaygroundVariables] = useState<Record<string, unknown>>({});
   const [playgroundVariablesText, setPlaygroundVariablesText] = useState("{}");
   const [playgroundResult, setPlaygroundResult] = useState<PlaygroundResult | null>(null);
@@ -307,6 +268,11 @@ export function App() {
     setPlaygroundVariablesText(formatJson(nextVariables));
   }, [draft.variables_schema]);
 
+  const currentDraftKey = useMemo(
+    () => getDraftSnapshotKey({ draft, schemaText, outputSchemaText }),
+    [draft, schemaText, outputSchemaText]
+  );
+  const isDraftDirty = currentDraftKey !== draftBaselineKey;
   const selectedPromptSummary = useMemo(
     () => project?.prompts.find((summary) => summary.slug === selectedSlug),
     [project, selectedSlug]
@@ -321,6 +287,23 @@ export function App() {
   );
   const hasUnsupportedTemperature = isGpt5TemperatureUnsupported(draft)
     && typeof draft.model_config.temperature === "number";
+
+  useEffect(() => {
+    if (!isDraftDirty) {
+      return;
+    }
+
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [isDraftDirty]);
 
   async function runAction<T>(action: () => Promise<T>, successMessage?: string): Promise<T | undefined> {
     setIsBusy(true);
@@ -341,6 +324,89 @@ export function App() {
     } finally {
       setIsBusy(false);
     }
+  }
+
+  function setDraftEditorState(nextDraft: PromptDraft, options: {
+    schemaText?: string;
+    outputSchemaText?: string;
+    markClean?: boolean;
+  } = {}) {
+    const nextSchemaText = options.schemaText ?? formatJson(nextDraft.variables_schema);
+    const nextOutputSchemaText = options.outputSchemaText ?? (nextDraft.output_schema ? formatJson(nextDraft.output_schema) : "");
+
+    setDraft(nextDraft);
+    setSchemaText(nextSchemaText);
+    setOutputSchemaText(nextOutputSchemaText);
+    setPlaygroundResult(null);
+
+    if (options.markClean ?? true) {
+      setDraftBaselineKey(getDraftSnapshotKey({
+        draft: nextDraft,
+        schemaText: nextSchemaText,
+        outputSchemaText: nextOutputSchemaText
+      }));
+    }
+  }
+
+  function confirmDiscardDraftChanges(): boolean {
+    if (!isDraftDirty) {
+      return true;
+    }
+
+    return window.confirm(
+      "Discard unsaved prompt edits? Draft changes are only kept after you save a new version."
+    );
+  }
+
+  function confirmPublishWithoutDraftChanges(): boolean {
+    if (!isDraftDirty) {
+      return true;
+    }
+
+    return window.confirm(
+      "Publish this saved version without the unsaved editor changes? Save a new version first if those edits should be published."
+    );
+  }
+
+  function confirmDeployPreflight(): boolean {
+    const warnings: string[] = [];
+
+    if (isDraftDirty) {
+      warnings.push("Unsaved editor changes will not be deployed.");
+    }
+
+    if (releaseStatus?.prompts.some((state) => state.latest_is_unpublished)) {
+      warnings.push("Some prompts have newer saved versions that are not published locally.");
+    }
+
+    if (releaseStatus?.remote.project_matches === false) {
+      const projectName = releaseStatus.remote.bundle?.project_name ?? "another project";
+      warnings.push(`This runtime is currently serving "${projectName}" and deploy will replace it.`);
+    }
+
+    if (!releaseStatus?.remote.checked) {
+      warnings.push("The deployed runtime has not been checked from this studio session.");
+    }
+
+    if (warnings.length === 0) {
+      return true;
+    }
+
+    return window.confirm(`${warnings.join("\n\n")}\n\nDeploy published local versions anyway?`);
+  }
+
+  function selectPrompt(slug: string) {
+    if (slug === selectedSlug) {
+      setView("editor");
+      return;
+    }
+
+    if (!confirmDiscardDraftChanges()) {
+      return;
+    }
+
+    setSelectedSlug(slug);
+    setView("editor");
   }
 
   async function refreshInitialState() {
@@ -416,13 +482,14 @@ export function App() {
   function seedDraftFromVersion(version: PromptVersion | undefined) {
     const nextDraft = version ? draftFromVersion(version) : cloneDraft(defaultDraft);
 
-    setDraft(nextDraft);
-    setSchemaText(formatJson(nextDraft.variables_schema));
-    setOutputSchemaText(nextDraft.output_schema ? formatJson(nextDraft.output_schema) : "");
-    setPlaygroundResult(null);
+    setDraftEditorState(nextDraft);
   }
 
   async function handleOpenProject(projectRoot: string) {
+    if (!confirmDiscardDraftChanges()) {
+      return;
+    }
+
     const nextProject = await runAction(() => openProject(projectRoot), "Project opened");
 
     if (nextProject) {
@@ -434,6 +501,10 @@ export function App() {
   }
 
   async function handleCreateProject(input: { parentDirectory: string; projectName: string }) {
+    if (!confirmDiscardDraftChanges()) {
+      return;
+    }
+
     const nextProject = await runAction(() => createProject(input), "Project created");
 
     if (nextProject) {
@@ -453,13 +524,14 @@ export function App() {
   }
 
   function startNewPrompt() {
+    if (!confirmDiscardDraftChanges()) {
+      return;
+    }
+
     const nextDraft = cloneDraft(defaultDraft);
     setSelectedSlug("__new__");
     setPrompt(null);
-    setDraft(nextDraft);
-    setSchemaText(formatJson(nextDraft.variables_schema));
-    setOutputSchemaText("");
-    setPlaygroundResult(null);
+    setDraftEditorState(nextDraft);
     setView("editor");
   }
 
@@ -498,7 +570,7 @@ export function App() {
     if (nextPrompt) {
       setPrompt(nextPrompt);
       setSelectedSlug(nextPrompt.slug);
-      setDraft(nextDraft);
+      setDraftEditorState(nextDraft);
       await refreshProject();
       await refreshReleaseStatus({ allowWithoutProject: true });
     }
@@ -506,6 +578,10 @@ export function App() {
 
   async function handlePublish(version: number) {
     if (!prompt) {
+      return;
+    }
+
+    if (!confirmPublishWithoutDraftChanges()) {
       return;
     }
 
@@ -521,6 +597,15 @@ export function App() {
     }
   }
 
+  function handleLoadVersion(version: PromptVersion) {
+    if (!confirmDiscardDraftChanges()) {
+      return;
+    }
+
+    seedDraftFromVersion(version);
+    setView("editor");
+  }
+
   async function handleRunPlayground() {
     const nextDraft = buildDraftForSubmit();
     const variables = parseJsonObject("Variables", playgroundVariablesText);
@@ -532,13 +617,22 @@ export function App() {
   }
 
   async function handleDeployProject() {
+    if (!confirmDeployPreflight()) {
+      return;
+    }
+
+    const normalizedRemoteRuntimeUrl = normalizeRuntimeUrl(remoteRuntimeUrl);
+    setRemoteRuntimeUrl(normalizedRemoteRuntimeUrl);
     const result = await runAction(
-      () => deployProject({ remoteRuntimeUrl, deployToken }),
+      () => deployProject({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken }),
       "Deployed runtime bundle"
     );
 
     if (result) {
+      const checkedAt = formatSessionTimestamp();
       setDeployResult(result);
+      setLastRuntimeCheckedAt(checkedAt);
+      setLastRuntimeDeployedAt(checkedAt);
       setRemoteDeployStatus({
         ok: true,
         active_source: "bundle",
@@ -547,19 +641,33 @@ export function App() {
         bundle: result.bundle
       });
       await refreshProject();
-      await refreshReleaseStatus({ remoteRuntimeUrl, deployToken, allowWithoutProject: true });
+      await refreshReleaseStatus({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken, allowWithoutProject: true });
     }
   }
 
   async function handleCheckRemoteDeployStatus() {
+    const normalizedRemoteRuntimeUrl = normalizeRuntimeUrl(remoteRuntimeUrl);
+    setRemoteRuntimeUrl(normalizedRemoteRuntimeUrl);
     const nextStatus = await runAction(
-      () => getRemoteDeployStatus({ remoteRuntimeUrl, deployToken }),
-      "Remote deploy status loaded"
+      () => getRemoteDeployStatus({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken }),
+      "Deployed runtime status loaded"
     );
 
     if (nextStatus) {
       setRemoteDeployStatus(nextStatus);
-      await refreshReleaseStatus({ remoteRuntimeUrl, deployToken, allowWithoutProject: true });
+      setLastRuntimeCheckedAt(formatSessionTimestamp());
+      if (project && project.config.remote_runtime_url !== normalizedRemoteRuntimeUrl) {
+        try {
+          const updatedProject = await updateProjectConfig({
+            ...project.config,
+            remote_runtime_url: normalizedRemoteRuntimeUrl
+          });
+          setProject(updatedProject);
+        } catch (caughtError) {
+          setError(caughtError instanceof Error ? caughtError.message : "Unknown project config error.");
+        }
+      }
+      await refreshReleaseStatus({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken, allowWithoutProject: true });
     }
   }
 
@@ -596,10 +704,7 @@ export function App() {
               <button
                 key={summary.slug}
                 className={summary.slug === selectedSlug ? "prompt-row active" : "prompt-row"}
-                onClick={() => {
-                  setSelectedSlug(summary.slug);
-                  setView("editor");
-                }}
+                onClick={() => selectPrompt(summary.slug)}
               >
                 <span>{summary.name}</span>
                 <small>{summary.slug}</small>
@@ -626,10 +731,7 @@ export function App() {
             project={project}
             runtimeStatus={runtimeStatus}
             onNewPrompt={startNewPrompt}
-            onSelectPrompt={(summary) => {
-              setSelectedSlug(summary.slug);
-              setView("editor");
-            }}
+            onSelectPrompt={(summary) => selectPrompt(summary.slug)}
           />
         )}
         {view === "editor" && (
@@ -648,7 +750,7 @@ export function App() {
             onSave={() => void handleSaveVersion(false)}
             onSaveAndPublish={() => void handleSaveVersion(true)}
             onRun={() => setView("playground")}
-            onLoadVersion={seedDraftFromVersion}
+            onLoadVersion={handleLoadVersion}
           />
         )}
         {view === "playground" && (
@@ -673,10 +775,7 @@ export function App() {
           <VersionsView
             prompt={prompt}
             releaseState={selectedReleaseState}
-            onLoadVersion={(version) => {
-              seedDraftFromVersion(version);
-              setView("editor");
-            }}
+            onLoadVersion={handleLoadVersion}
             onPublish={(version) => void handlePublish(version.version)}
           />
         )}
@@ -691,6 +790,9 @@ export function App() {
             releaseStatus={releaseStatus}
             selectedSlug={draft.slug}
             endpoint={endpoint}
+            lastRuntimeCheckedAt={lastRuntimeCheckedAt}
+            lastRuntimeDeployedAt={lastRuntimeDeployedAt}
+            isDraftDirty={isDraftDirty}
             onRemoteRuntimeUrlChange={setRemoteRuntimeUrl}
             onDeployTokenChange={setDeployToken}
             onRefresh={() => {
@@ -710,69 +812,18 @@ export function App() {
         )}
       </main>
 
-      <aside className="context-rail">
-        <h2>Context</h2>
-        <div className="rail-card">
-          <span className="label">Project</span>
-          <strong>{project?.config.project_name ?? "No project open"}</strong>
-          <code>{project?.root_path ?? "Open a project folder"}</code>
-        </div>
-        <div className="rail-card">
-          <span className="label">Prompt</span>
-          {project ? (
-            <>
-              <strong>{draft.name}</strong>
-              <code>{draft.slug}</code>
-              {prompt ? <Badge tone="success">Published {formatVersion(prompt.published_version)}</Badge> : <Badge tone="warning">Draft</Badge>}
-            </>
-          ) : (
-            <>
-              <strong>No prompt yet</strong>
-              <span className="muted small">Create or open a project to start authoring.</span>
-            </>
-          )}
-        </div>
-        <div className="rail-card">
-          <span className="label">Release</span>
-          {selectedReleaseState ? (
-            <>
-              <div className="mini-kv"><span>Latest saved</span><strong>{formatVersion(selectedReleaseState.latest_version)}</strong></div>
-              <div className="mini-kv"><span>Local production</span><strong>{formatVersion(selectedReleaseState.local_published_version)}</strong></div>
-              <div className="mini-kv"><span>Remote active</span><strong>{formatVersion(selectedReleaseState.remote_active_version)}</strong></div>
-              <ReleaseStateBadge state={selectedReleaseState.state} />
-            </>
-          ) : (
-            <span className="muted small">Save and publish a prompt to track release state.</span>
-          )}
-        </div>
-        <div className="rail-card">
-          <span className="label">Endpoint</span>
-          <code>{endpoint}</code>
-        </div>
-        <div className="rail-card">
-          <span className="label">Runtime</span>
-          {runtimeStatus?.healthy ? <Badge tone="success">Healthy</Badge> : <Badge tone="warning">Check runtime</Badge>}
-          <span className="muted small">{runtimeStatus?.runtime_url ?? status?.runtime_url ?? "http://127.0.0.1:3000"}</span>
-        </div>
-        {prompt && (
-          <div className="rail-actions">
-            <Button variant="ghost" onClick={() => setView("versions")}>Versions</Button>
-            <Button variant="ghost" onClick={() => setView("playground")}>Playground</Button>
-          </div>
-        )}
-      </aside>
-    </div>
-  );
-}
-
-function StatusStrip({ message, error, busy }: { message: string | null; error: string | null; busy: boolean }) {
-  if (!message && !error && !busy) {
-    return null;
-  }
-
-  return (
-    <div className={`status-strip ${error ? "status-error" : ""}`}>
-      {busy ? "Working..." : error ?? message}
+      <ContextRail
+        project={project}
+        draft={draft}
+        prompt={prompt}
+        selectedReleaseState={selectedReleaseState}
+        endpoint={endpoint}
+        runtimeStatus={runtimeStatus}
+        status={status}
+        isDraftDirty={isDraftDirty}
+        onShowVersions={() => setView("versions")}
+        onShowPlayground={() => setView("playground")}
+      />
     </div>
   );
 }
@@ -1131,8 +1182,8 @@ function EditorView({
           {selectedReleaseState ? (
             <div className="release-mini">
               <div className="mini-kv"><span>Latest saved</span><strong>{formatVersion(selectedReleaseState.latest_version)}</strong></div>
-              <div className="mini-kv"><span>Local production</span><strong>{formatVersion(selectedReleaseState.local_published_version)}</strong></div>
-              <div className="mini-kv"><span>Remote active</span><strong>{formatVersion(selectedReleaseState.remote_active_version)}</strong></div>
+              <div className="mini-kv"><span>Published locally</span><strong>{formatVersion(selectedReleaseState.local_published_version)}</strong></div>
+              <div className="mini-kv"><span>Deployed runtime</span><strong>{formatVersion(selectedReleaseState.remote_active_version)}</strong></div>
               <ReleaseStateBadge state={selectedReleaseState.state} />
             </div>
           ) : (
@@ -1144,8 +1195,8 @@ function EditorView({
             <button className="version-row" key={version.id} onClick={() => onLoadVersion(version)}>
               <strong>v{version.version}</strong>
               <span className="version-badges">
-                {version.version === prompt.published_version && <Badge tone="success">Local production</Badge>}
-                {selectedReleaseState?.remote_active_version === version.version && <Badge tone="neutral">Remote active</Badge>}
+                {version.version === prompt.published_version && <Badge tone="success">Published locally</Badge>}
+                {selectedReleaseState?.remote_active_version === version.version && <Badge tone="neutral">Deployed runtime</Badge>}
               </span>
             </button>
           )) ?? <p className="muted small">Save the first version to publish this prompt.</p>}
@@ -1264,11 +1315,11 @@ function VersionsView({
             <strong>{formatVersion(releaseState.latest_version)}</strong>
           </div>
           <div>
-            <span className="label">Local production</span>
+            <span className="label">Published locally</span>
             <strong>{formatVersion(releaseState.local_published_version)}</strong>
           </div>
           <div>
-            <span className="label">Remote active</span>
+            <span className="label">Deployed runtime</span>
             <strong>{formatVersion(releaseState.remote_active_version)}</strong>
           </div>
           <ReleaseStateBadge state={releaseState.state} />
@@ -1283,8 +1334,8 @@ function VersionsView({
               <code>{version.id}</code>
             </div>
             <div className="button-row">
-              {version.version === prompt.published_version && <Badge tone="success">Local production</Badge>}
-              {releaseState?.remote_active_version === version.version && <Badge tone="neutral">Remote active</Badge>}
+              {version.version === prompt.published_version && <Badge tone="success">Published locally</Badge>}
+              {releaseState?.remote_active_version === version.version && <Badge tone="neutral">Deployed runtime</Badge>}
               <Button onClick={() => onLoadVersion(version)}>Load in editor</Button>
               {version.version !== prompt.published_version && (
                 <Button variant="primary" onClick={() => onPublish(version)}>
@@ -1294,196 +1345,6 @@ function VersionsView({
             </div>
           </div>
         )) ?? <p className="muted">Select a prompt to inspect versions.</p>}
-      </div>
-    </section>
-  );
-}
-
-function ReleasePromptTable({ releaseStatus }: { releaseStatus: ReleaseStatus | null }) {
-  const bundleMatches = Boolean(
-    releaseStatus?.remote.bundle
-    && releaseStatus.remote.bundle.bundle_id === releaseStatus.local_bundle.bundle_id
-  );
-
-  return (
-    <div className="panel release-panel">
-      <div className="panel-heading">
-        <div>
-          <h2>Prompt release state</h2>
-          <p className="muted">Saved, local production, and deployed active versions.</p>
-        </div>
-        <div className="button-row">
-          {releaseStatus?.remote.checked ? <Badge tone="success">Remote checked</Badge> : <Badge tone="warning">Remote unknown</Badge>}
-          {bundleMatches && <Badge tone="success">Bundle live</Badge>}
-        </div>
-      </div>
-      {releaseStatus?.remote.error && <div className="notice warning">{releaseStatus.remote.error}</div>}
-      {releaseStatus?.remote.project_matches === false && (
-        <div className="notice warning">Remote runtime is serving a different project.</div>
-      )}
-      {releaseStatus?.prompts.length ? (
-        <div className="release-table">
-          <div className="release-row release-row-header">
-            <span>Prompt</span>
-            <span>Latest saved</span>
-            <span>Local production</span>
-            <span>Remote active</span>
-            <span>State</span>
-          </div>
-          {releaseStatus.prompts.map((prompt) => (
-            <div className="release-row" key={prompt.slug}>
-              <span className="release-prompt-cell">
-                <strong>{prompt.name}</strong>
-                <code>{prompt.slug}</code>
-              </span>
-              <strong>{formatVersion(prompt.latest_version)}</strong>
-              <strong>{formatVersion(prompt.local_published_version)}</strong>
-              <strong>{formatVersion(prompt.remote_active_version)}</strong>
-              <span className="release-state-cell">
-                <ReleaseStateBadge state={prompt.state} />
-                {prompt.latest_is_unpublished && <Badge tone="warning">Unpublished draft</Badge>}
-                {prompt.pending_deploy && <Badge tone="warning">Deploy pending</Badge>}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="empty-state">
-          <h3>No release state yet</h3>
-          <p>Create and publish a prompt before deploying a runtime bundle.</p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RuntimeView({
-  project,
-  runtimeStatus,
-  remoteRuntimeUrl,
-  deployToken,
-  deployResult,
-  remoteDeployStatus,
-  releaseStatus,
-  selectedSlug,
-  endpoint,
-  onRemoteRuntimeUrlChange,
-  onDeployTokenChange,
-  onRefresh,
-  onDeploy,
-  onCheckRemote
-}: {
-  project: ProjectView | null;
-  runtimeStatus: RuntimeStatus | null;
-  remoteRuntimeUrl: string;
-  deployToken: string;
-  deployResult: RuntimeDeployResponse | null;
-  remoteDeployStatus: RemoteDeployStatus | null;
-  releaseStatus: ReleaseStatus | null;
-  selectedSlug: string | null;
-  endpoint: string;
-  onRemoteRuntimeUrlChange: (value: string) => void;
-  onDeployTokenChange: (value: string) => void;
-  onRefresh: () => void;
-  onDeploy: () => void;
-  onCheckRemote: () => void;
-}) {
-  const remoteEndpoint = remoteRuntimeUrl && selectedSlug
-    ? getEndpoint(remoteRuntimeUrl, selectedSlug)
-    : "Set a remote runtime URL and select a prompt to see the deployed endpoint.";
-  const fetchSnippet = `await fetch("${endpoint}", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ variables: { input_text: "Hello" } })
-});`;
-  const remoteFetchSnippet = `await fetch("${remoteEndpoint}", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ variables: { input_text: "Hello" } })
-});`;
-  const canDeploy = Boolean(project && remoteRuntimeUrl.trim() && deployToken.trim());
-  const activeRemoteBundle = releaseStatus?.remote.bundle ?? remoteDeployStatus?.bundle ?? deployResult?.bundle ?? null;
-
-  return (
-    <section className="screen">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Release & runtime</p>
-          <h1>Release control</h1>
-          <p>Compare saved versions, local production labels, and the remote runtime bundle before deploying.</p>
-        </div>
-        <Button onClick={onRefresh}>Refresh</Button>
-      </header>
-      <ReleasePromptTable releaseStatus={releaseStatus} />
-      <div className="grid two">
-        <div className="panel">
-          <h2>Status</h2>
-          <div className="kv"><span>Runtime URL</span><code>{runtimeStatus?.runtime_url ?? "Unknown"}</code></div>
-          <div className="kv"><span>Health</span>{runtimeStatus?.healthy ? <Badge tone="success">Healthy</Badge> : <Badge tone="warning">Unknown</Badge>}</div>
-          <div className="kv"><span>Project sync</span>{runtimeStatus?.synced ? <Badge tone="success">Synced</Badge> : <Badge tone="warning">Not synced</Badge>}</div>
-          <div className="kv"><span>Project</span><code>{project?.root_path ?? "No project open"}</code></div>
-          {runtimeStatus?.error && <div className="notice warning">{runtimeStatus.error}</div>}
-        </div>
-        <div className="panel">
-          <h2>Endpoint</h2>
-          <code className="code-block">{endpoint}</code>
-          <h3>Generic fetch</h3>
-          <pre>{fetchSnippet}</pre>
-          {!selectedSlug && <p className="muted small">Select a prompt to get a concrete endpoint.</p>}
-        </div>
-        <div className="panel">
-          <h2>Deploy bundle</h2>
-          <div className="form-stack">
-            <label>
-              Remote runtime URL
-              <input
-                placeholder="https://your-runtime.example.com"
-                value={remoteRuntimeUrl}
-                onChange={(event) => onRemoteRuntimeUrlChange(event.target.value)}
-              />
-            </label>
-            <label>
-              Deploy token
-              <input
-                type="password"
-                value={deployToken}
-                onChange={(event) => onDeployTokenChange(event.target.value)}
-              />
-            </label>
-            <div className="button-row">
-              <Button variant="primary" disabled={!canDeploy} onClick={onDeploy}>Deploy bundle</Button>
-              <Button disabled={!remoteRuntimeUrl.trim() || !deployToken.trim()} onClick={onCheckRemote}>Check remote</Button>
-            </div>
-            <p className="muted small">The deploy token is sent to the remote runtime and is not saved in the project file.</p>
-          </div>
-        </div>
-        <div className="panel">
-          <h2>Remote active bundle</h2>
-          {activeRemoteBundle ? (
-            <div className="deploy-summary">
-              <div className="kv"><span>Project</span><strong>{activeRemoteBundle.project_name}</strong></div>
-              <div className="kv"><span>Bundle</span><code>{activeRemoteBundle.bundle_id.slice(0, 12)}</code></div>
-              <div className="kv"><span>Created</span><span>{activeRemoteBundle.created_at}</span></div>
-              <div className="kv"><span>Activated</span><span>{activeRemoteBundle.activated_at ?? "Unknown"}</span></div>
-              <div className="kv"><span>Prompts</span><strong>{activeRemoteBundle.prompt_count}</strong></div>
-              <div className="bundle-prompt-list">
-                {activeRemoteBundle.prompts.map((prompt) => (
-                  <div className="kv" key={prompt.slug}>
-                    <code>{prompt.slug}</code>
-                    <Badge tone="success">v{prompt.published_version}</Badge>
-                  </div>
-                ))}
-              </div>
-              <h3>Remote fetch</h3>
-              <pre>{remoteFetchSnippet}</pre>
-            </div>
-          ) : (
-            <div className="empty-state">
-              <h3>No remote bundle loaded</h3>
-              <p>Deploy or check a remote runtime to see its active prompt bundle.</p>
-            </div>
-          )}
-        </div>
       </div>
     </section>
   );
@@ -1513,7 +1374,7 @@ function SettingsView({
           <h2>Project</h2>
           <div className="kv"><span>Name</span><strong>{project?.config.project_name ?? "No project"}</strong></div>
           <div className="kv"><span>ID</span><code>{project?.config.project_id ?? "none"}</code></div>
-          <div className="kv"><span>Remote runtime</span><code>{project?.config.remote_runtime_url ?? "Not set"}</code></div>
+          <div className="kv"><span>Deployed runtime</span><code>{project?.config.remote_runtime_url ?? "Not set"}</code></div>
         </div>
         <div className="panel">
           <h2>Provider keys</h2>

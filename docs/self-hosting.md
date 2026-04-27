@@ -10,7 +10,7 @@ The runtime is intentionally small:
 - no database
 - no hosted control plane
 
-The production path is Docker-first and host-neutral. Platform-specific guides should be added only after they are tested.
+The production path is Docker-first and host-neutral. Host-specific guides are not required for V1; they should be added later only if they are tested and clearly helpful.
 
 ## Host Requirements
 
@@ -23,7 +23,7 @@ Use any host that can provide:
 
 The persistent disk is required because the remote runtime stores the active deployed bundle at `bundle.json`.
 
-Railway, Render, Fly, and a VPS are plausible targets because they support containers and persistent storage, but this repo does not yet include tested step-by-step guides for those hosts.
+Railway, Render, Fly, and a VPS are plausible targets because they support containers and persistent storage, but the V1 product does not depend on step-by-step guides for any one host.
 
 ## Runtime Modes
 
