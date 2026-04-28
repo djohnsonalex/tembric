@@ -60,6 +60,17 @@ function ensureExecutionAuthorized(authorization: string | undefined, options: R
   );
 }
 
+function getPublicWarnings(issues: Array<{ code: string; severity: string; message: string }>) {
+  const warnings = issues
+    .filter((issue) => issue.severity === "warning")
+    .map((issue) => ({
+      code: issue.code,
+      message: issue.message
+    }));
+
+  return warnings.length > 0 ? warnings : undefined;
+}
+
 export function registerRunPublishedPromptRoute(app: FastifyInstance, options: RuntimeOptions): void {
   app.post<{ Params: RunPromptParams; Body: RunPromptBody }>(
     "/v1/prompts/:slug/run",
@@ -87,7 +98,12 @@ export function registerRunPublishedPromptRoute(app: FastifyInstance, options: R
           providerRegistry: options.providerRegistry
         });
 
-        return reply.send(execution.response);
+        const warnings = getPublicWarnings(execution.issues);
+
+        return reply.send({
+          ...execution.response,
+          ...(warnings ? { warnings } : {})
+        });
       } catch (error) {
         request.log.error(error);
         return respondWithRuntimeError(reply, mapRuntimeExecutionError(error));

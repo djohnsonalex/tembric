@@ -8,7 +8,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Last Updated
 
-2026-04-27
+2026-04-28
 
 ## Current Implementation Status
 
@@ -24,6 +24,7 @@ Implemented:
 - `packages/core` for published-version resolution and prompt template rendering
 - `packages/providers` with:
   - an OpenAI Responses API adapter
+  - Anthropic, Google Gemini, and xAI direct transport adapters
   - a provider registry
   - a provider/model capability planner
   - a curated capability registry for OpenAI, Anthropic, Google Gemini, and xAI model families
@@ -55,7 +56,10 @@ Runtime behavior currently implemented:
 - validate input variables against prompt JSON Schema
 - render `{{variable}}` templates
 - validate provider/model capability constraints before provider execution
-- execute OpenAI-backed prompts through the Responses API
+- execute OpenAI, Anthropic, Google Gemini, and xAI-backed prompts through direct provider APIs
+- allow unknown text-only published models with public runtime warnings
+- block unknown structured-output published models before provider execution
+- return nullable provider-reported usage fields when token counts are unavailable
 - validate structured output against prompt `output_schema`
 
 Project-spec write utilities currently implemented:
@@ -95,7 +99,11 @@ Studio UI behavior currently implemented:
 - settings view with project and provider-key status
 - clearer deployed-runtime language in the release/runtime UI, with user-facing status labels for live, deploy-needed, unpublished-version, not-deployed, runtime-not-checked, runtime-serving-another-project, and deployed-version-not-found-locally states
 - dirty-state protection for prompt draft edits when switching prompts, opening/creating projects, loading saved versions, publishing saved versions, deploying, or closing/reloading the browser tab
-- workflow-critical studio UI component boundaries for shared primitives, release status labeling, the release/runtime screen, and the context rail
+- workflow-critical studio UI component boundaries for shared primitives, release status labeling, the release/runtime screen, the editor screen, the playground screen, and the context rail
+- simple variable builder for common string, number, integer, and boolean variables, with raw JSON Schema available for advanced schemas
+- template-variable detection for `{{variable_name}}` tokens, with explicit add/remove actions for missing or unused simple variables
+- remembered deploy-token support for deployed runtime actions, stored locally on the device and never in project files or runtime bundles
+- persisted last-known deployed-runtime status in local browser state, keyed by project and deployed runtime URL, so last checked/deployed state survives studio restarts without dirtying project files
 
 ## Verification Status
 
@@ -125,6 +133,26 @@ Also verified for the release/runtime studio UX polish slice:
 - `pnpm --filter @tembric/studio-server run test`
 - `pnpm --filter @tembric/studio run test` (no studio test files currently)
 - `pnpm --filter @tembric/studio run build`
+
+Also verified for the variable-builder and remembered deploy-token slice:
+
+- `pnpm --filter @tembric/studio run typecheck`
+- `pnpm --filter @tembric/studio-server run typecheck`
+- `pnpm --filter @tembric/studio run test`
+- `pnpm --filter @tembric/studio-server run test`
+- `pnpm --filter @tembric/studio run build`
+- `pnpm --filter @tembric/studio-server run build`
+
+Also verified for the direct provider adapter slice:
+
+- `pnpm --filter @tembric/providers run typecheck`
+- `pnpm --filter @tembric/providers run build`
+- `pnpm --filter @tembric/providers run test`
+- `pnpm --filter @tembric/runtime run typecheck`
+- `pnpm --filter @tembric/runtime run test`
+- `pnpm --filter @tembric/studio run typecheck`
+
+An optional live smoke script now exists at `pnpm smoke:providers`. It builds `@tembric/providers`, skips providers without configured API keys, and runs one text and one structured-output request for each configured provider. Live smokes should be run with real `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and `XAI_API_KEY` before public support claims are made.
 
 Also verified for the self-host runtime slice:
 
@@ -167,7 +195,8 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - studio framework: React + Vite
 - project format: JSON on disk
 - schema validation: JSON Schema + Ajv
-- local secrets for V1: environment variables only
+- local provider secrets for V1: environment variables only
+- deploy token storage: optional local device storage, secure on Windows through user-scoped DPAPI-backed encrypted storage and session-only elsewhere until additional OS keychain backends are added
 - default runtime project path: `examples/starter-project`
 - default studio project storage directory: `~/Documents/Tembric`
 - local env file support: repo-root `.env`
@@ -180,20 +209,21 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - runtime data dir env var: `TEMBRIC_RUNTIME_DATA_DIR`
 - runtime bundle path override env var: `TEMBRIC_BUNDLE_PATH`
 - optional public execution token env var: `TEMBRIC_EXECUTION_TOKEN`
+- provider key env vars: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`
 
 ## Current Limitations
 
-- studio UI is partially componentized around the release/runtime workflow, but editor, playground, versions, and project-home screens still live in the main app file
+- studio UI is partially componentized around the release/runtime workflow and editor/playground screens, but versions and project-home screens still live in the main app file
 - prompt drafts are browser/local request state only and are not persisted until saved as versions
-- prompt variables use raw JSON Schema editing with basic generated playground inputs
+- simple prompt variables use the variable builder; complex schemas still use raw JSON Schema editing
 - no prompt folders or nested organization yet
-- only OpenAI is implemented as a real transport adapter
+- Anthropic, Google, and xAI adapters have mocked unit coverage but still need live smoke verification with real provider keys before public support claims
 - runtime loads local project files from disk per request when running in local project mode
 - deployed runtime bundles are persisted and hot-loaded
 - Docker runtime packaging has been verified locally with Docker Desktop
 - host-specific Railway/Render/Fly/VPS guides are not required for V1; the V1 path is the generic Docker-first self-hosting guide
-- deployed runtime URL is saved in project config after deploy and successful runtime checks; deploy token is manually entered in the studio runtime view and is not stored
-- studio-managed local secret storage is not implemented
+- deployed runtime URL is saved in project config after deploy and successful runtime checks; deploy tokens can be remembered locally on the device but are not saved in project files
+- studio-managed local secret storage is implemented only for deploy tokens, not provider keys
 - V1 app integration uses raw HTTP examples rather than a JavaScript SDK
 - public prompt execution bearer-token auth is runtime-wide only; production deployments should still call the runtime from an app server, private network, or gateway/access-control layer rather than exposing tokens to browser or mobile clients
 
@@ -201,11 +231,11 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 
 The strongest next tasks are:
 
-1. Add Anthropic, Google, and xAI transport adapters on top of the capability planner.
-   The capability registry and planner now exist, but only OpenAI can actually execute requests. The remaining direct provider transports are part of the V1 shipping target.
+1. Run live direct-provider smoke verification.
+   Use `pnpm smoke:providers` with real `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and `XAI_API_KEY` before claiming support for Anthropic, Google, and xAI in public-facing docs or release notes.
 
-2. Improve the remaining studio editor UX.
-   The release/runtime surface now has clearer deployed-runtime language, dirty-state protection, and targeted component boundaries. Next editor work should replace raw variables editing with a simple variable builder, continue extracting editor/playground screens from the main app file, and refine last-deploy status persistence beyond the current in-session/runtime-derived state.
+2. Continue studio editor UX polish.
+   The editor now has a simple variable builder, template-variable checks, extracted editor/playground screens, remembered deploy-token support, and persisted last-known runtime status. Next polish should focus on validation clarity, output-schema editing only if needed, and extracting the remaining versions/project-home screens if the main app file becomes difficult to work in.
 
 3. Finish V1 release-path documentation and verification.
    The docs should keep the Docker-first self-hosting path host-neutral, cover the full create -> test -> publish -> deploy -> execute -> rollback flow, and use raw HTTP integration examples. Host-specific guides, a JavaScript SDK, Supabase Edge Function snippets, and Swift snippets are outside the V1 target.

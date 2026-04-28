@@ -40,9 +40,9 @@ export interface OpenAIAdapterOptions {
 
 function normalizeUsage(usage: OpenAIResponseUsage | undefined): PromptUsage {
   return {
-    inputTokens: usage?.input_tokens ?? 0,
-    outputTokens: usage?.output_tokens ?? 0,
-    totalTokens: usage?.total_tokens ?? 0
+    inputTokens: usage?.input_tokens ?? null,
+    outputTokens: usage?.output_tokens ?? null,
+    totalTokens: usage?.total_tokens ?? null
   };
 }
 

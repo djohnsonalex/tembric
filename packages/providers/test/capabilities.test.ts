@@ -33,10 +33,35 @@ describe("resolveExecutionPlan", () => {
     ]);
   });
 
-  it("blocks unknown models for published execution", () => {
+  it("allows unknown text-only models for published execution with warnings", () => {
     const result = resolveExecutionPlan(
       createPlanInput({
         model: "gpt-custom-preview"
+      })
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.issues).toEqual([
+      {
+        code: "UNKNOWN_MODEL",
+        severity: "warning",
+        message: 'Provider "openai" model "gpt-custom-preview" is not in Tembric\'s capability registry.'
+      }
+    ]);
+  });
+
+  it("blocks unknown models for published structured-output execution", () => {
+    const result = resolveExecutionPlan(
+      createPlanInput({
+        model: "gpt-custom-preview",
+        outputSchema: {
+          type: "object",
+          properties: {
+            summary: { type: "string" }
+          },
+          required: ["summary"],
+          additionalProperties: false
+        }
       })
     );
 

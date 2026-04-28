@@ -1,4 +1,5 @@
 import type {
+  DeployCredentialStatus,
   ProjectView,
   ReleaseStatus,
   RemoteDeployStatus,
@@ -120,6 +121,8 @@ export function RuntimeView({
   runtimeStatus,
   remoteRuntimeUrl,
   deployToken,
+  rememberDeployToken,
+  deployCredentialStatus,
   deployResult,
   remoteDeployStatus,
   releaseStatus,
@@ -130,6 +133,8 @@ export function RuntimeView({
   isDraftDirty,
   onRemoteRuntimeUrlChange,
   onDeployTokenChange,
+  onRememberDeployTokenChange,
+  onClearDeployToken,
   onRefresh,
   onDeploy,
   onCheckRemote
@@ -138,6 +143,8 @@ export function RuntimeView({
   runtimeStatus: RuntimeStatus | null;
   remoteRuntimeUrl: string;
   deployToken: string;
+  rememberDeployToken: boolean;
+  deployCredentialStatus: DeployCredentialStatus | null;
   deployResult: RuntimeDeployResponse | null;
   remoteDeployStatus: RemoteDeployStatus | null;
   releaseStatus: ReleaseStatus | null;
@@ -148,6 +155,8 @@ export function RuntimeView({
   isDraftDirty: boolean;
   onRemoteRuntimeUrlChange: (value: string) => void;
   onDeployTokenChange: (value: string) => void;
+  onRememberDeployTokenChange: (value: boolean) => void;
+  onClearDeployToken: () => void;
   onRefresh: () => void;
   onDeploy: () => void;
   onCheckRemote: () => void;
@@ -165,7 +174,8 @@ export function RuntimeView({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ variables: { input_text: "Hello" } })
 });`;
-  const canDeploy = Boolean(project && remoteRuntimeUrl.trim() && deployToken.trim());
+  const hasDeployToken = Boolean(deployToken.trim() || deployCredentialStatus?.configured);
+  const canDeploy = Boolean(project && remoteRuntimeUrl.trim() && hasDeployToken);
   const activeDeployedBundle = releaseStatus?.remote.bundle ?? remoteDeployStatus?.bundle ?? deployResult?.bundle ?? null;
   const runtimeProjectName = releaseStatus?.remote.bundle?.project_name
     ?? remoteDeployStatus?.bundle?.project_name
@@ -215,15 +225,38 @@ export function RuntimeView({
               Deploy token
               <input
                 type="password"
+                placeholder={deployCredentialStatus?.configured ? "Saved on this device" : ""}
                 value={deployToken}
                 onChange={(event) => onDeployTokenChange(event.target.value)}
               />
             </label>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={rememberDeployToken}
+                disabled={!deployCredentialStatus?.can_persist}
+                onChange={(event) => onRememberDeployTokenChange(event.target.checked)}
+              />
+              <span>Remember on this device</span>
+            </label>
+            <div className="credential-status-row">
+              {deployCredentialStatus?.configured ? (
+                <Badge tone="success">Deploy token saved</Badge>
+              ) : (
+                <Badge tone="warning">Deploy token not saved</Badge>
+              )}
+              {deployCredentialStatus?.storage_kind === "session" && (
+                <span className="muted small">Secure storage is unavailable in this environment.</span>
+              )}
+              {deployCredentialStatus?.configured && (
+                <Button variant="ghost" onClick={onClearDeployToken}>Clear saved token</Button>
+              )}
+            </div>
             <div className="button-row">
               <Button variant="primary" disabled={!canDeploy} onClick={onDeploy}>Deploy to runtime</Button>
-              <Button disabled={!remoteRuntimeUrl.trim() || !deployToken.trim()} onClick={onCheckRemote}>Check runtime</Button>
+              <Button disabled={!remoteRuntimeUrl.trim() || !hasDeployToken} onClick={onCheckRemote}>Check runtime</Button>
             </div>
-            <p className="muted small">The deployed runtime URL is saved with the project. The deploy token is sent to the runtime and is not saved.</p>
+            <p className="muted small">The deployed runtime URL is saved with the project. Deploy tokens are never saved in project files or runtime bundles.</p>
           </div>
         </div>
         <div className="panel">

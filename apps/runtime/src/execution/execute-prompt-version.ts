@@ -35,9 +35,9 @@ export interface RuntimeExecutionResponse {
         json: unknown;
       };
   usage: {
-    input_tokens: number;
-    output_tokens: number;
-    total_tokens: number;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    total_tokens: number | null;
   };
   latency_ms: number;
 }

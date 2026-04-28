@@ -1,7 +1,14 @@
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { OpenAIAdapter, createProviderRegistry, type ProviderRegistry } from "@tembric/providers";
+import {
+  AnthropicAdapter,
+  GoogleAdapter,
+  OpenAIAdapter,
+  XaiAdapter,
+  createProviderRegistry,
+  type ProviderRegistry
+} from "@tembric/providers";
 import {
   hydrateRuntimeBundle,
   loadProject,
@@ -221,7 +228,12 @@ export function createRuntimeOptions(input: CreateRuntimeOptionsInput = {}): Run
           : undefined,
         mode
       ),
-    providerRegistry: input.providerRegistry ?? createProviderRegistry([new OpenAIAdapter()]),
+    providerRegistry: input.providerRegistry ?? createProviderRegistry([
+      new OpenAIAdapter(),
+      new AnthropicAdapter(),
+      new GoogleAdapter(),
+      new XaiAdapter()
+    ]),
     execution: {
       ...(executionToken ? { executionToken } : {})
     },

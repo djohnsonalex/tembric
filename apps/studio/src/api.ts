@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  DeployCredentialStatus,
   PlaygroundResult,
   PromptDetail,
   PromptDraft,
@@ -170,7 +171,8 @@ export async function getRuntimeStatus(): Promise<RuntimeStatus> {
 
 export async function deployProject(input: {
   remoteRuntimeUrl: string;
-  deployToken: string;
+  deployToken?: string | undefined;
+  rememberDeployToken?: boolean | undefined;
 }): Promise<RuntimeDeployResponse> {
   return parseJson(
     await fetch("/api/deploy", {
@@ -180,7 +182,8 @@ export async function deployProject(input: {
       },
       body: JSON.stringify({
         remote_runtime_url: input.remoteRuntimeUrl,
-        deploy_token: input.deployToken
+        ...(input.deployToken?.trim() ? { deploy_token: input.deployToken } : {}),
+        remember_deploy_token: input.rememberDeployToken
       })
     })
   );
@@ -188,7 +191,8 @@ export async function deployProject(input: {
 
 export async function getRemoteDeployStatus(input: {
   remoteRuntimeUrl: string;
-  deployToken: string;
+  deployToken?: string | undefined;
+  rememberDeployToken?: boolean | undefined;
 }): Promise<RemoteDeployStatus> {
   return parseJson(
     await fetch("/api/deploy/status", {
@@ -198,7 +202,40 @@ export async function getRemoteDeployStatus(input: {
       },
       body: JSON.stringify({
         remote_runtime_url: input.remoteRuntimeUrl,
-        deploy_token: input.deployToken
+        ...(input.deployToken?.trim() ? { deploy_token: input.deployToken } : {}),
+        remember_deploy_token: input.rememberDeployToken
+      })
+    })
+  );
+}
+
+export async function getDeployCredentialStatus(input: {
+  remoteRuntimeUrl: string;
+}): Promise<DeployCredentialStatus> {
+  return parseJson(
+    await fetch("/api/deploy/credential/status", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        remote_runtime_url: input.remoteRuntimeUrl
+      })
+    })
+  );
+}
+
+export async function clearDeployCredential(input: {
+  remoteRuntimeUrl: string;
+}): Promise<DeployCredentialStatus> {
+  return parseJson(
+    await fetch("/api/deploy/credential/clear", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        remote_runtime_url: input.remoteRuntimeUrl
       })
     })
   );

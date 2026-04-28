@@ -527,6 +527,8 @@ Response for text output:
 }
 ```
 
+Provider usage fields are provider-reported best-effort telemetry. Each usage value may be `null` when the selected provider does not return a reliable value. Public prompt execution may include a `warnings` array for non-blocking capability-planner issues, such as unknown text-only models that are allowed to execute.
+
 Response for structured output:
 
 ```
@@ -731,9 +733,9 @@ typeProviderRunResult= {
   outputText?:string;
   outputJson?:unknown;
   usage?: {
-    inputTokens?:number;
-    outputTokens?:number;
-    totalTokens?:number;
+    inputTokens?:number|null;
+    outputTokens?:number|null;
+    totalTokens?:number|null;
   };
   raw?:unknown;
 };
@@ -812,12 +814,16 @@ Do not build full validation-heavy schema tooling in V1 beyond basic schema supp
 
 ## Local studio
 
-For Phase 1, local provider keys should be read from environment variables only.
+For V1, local provider keys should be read from environment variables only.
 
-Later, when the studio exists, provider keys may be stored in:
+Later, provider keys may be stored in:
 
 - a local encrypted config file
 - OS keychain
+
+Deploy tokens are different from provider keys. The deployed runtime URL may be saved in project config, but deploy tokens must never be saved in project files or runtime bundles.
+
+The studio may remember deploy tokens locally on the user's device, scoped by project ID and deployed runtime URL. Remembered deploy tokens should use OS-backed secure storage where available, with session-only fallback when secure storage is unavailable.
 
 ## Remote runtime
 
@@ -911,7 +917,7 @@ The deployable runtime should serve prompts from a single validated bundle.
 - include all prompts and versions needed by runtime
 - include published version pointers
 - exclude local-only UI state
-- exclude provider secrets
+- exclude provider secrets and deploy tokens
 
 ## Bundle persistence
 
@@ -1107,8 +1113,8 @@ This is not a full app-user authentication system. Do not add user accounts, per
 
 ## Phase 5
 
-- improve local credential storage
-- improve the studio editor UX
+- improve local credential storage for deploy tokens without syncing secrets to project files or runtimes
+- improve the studio editor UX with a simple variable builder while preserving raw JSON Schema for advanced variable schemas
 
 ---
 

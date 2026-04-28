@@ -260,6 +260,10 @@ pre,
   margin-bottom: 16px;
 }
 
+.panel-heading.compact {
+  margin-bottom: 12px;
+}
+
 .panel-heading p {
   margin: 6px 0 0;
 }
@@ -484,9 +488,75 @@ code {
 }
 
 .list,
-.variable-list {
+.variable-list,
+.variable-builder,
+.variable-warning-list {
   display: grid;
   gap: 10px;
+}
+
+.template-variable-row,
+.credential-status-row,
+.checkbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.template-variable-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.variable-warning {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid #f0d29d;
+  border-radius: 8px;
+  background: #fff5e6;
+  color: #7c4f10;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.variable-table {
+  display: grid;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.variable-table-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 112px 82px minmax(160px, 1fr) minmax(120px, 0.8fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 790px;
+}
+
+.variable-table-header {
+  color: #6a665d;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.checkbox-label,
+.checkbox-row {
+  color: #4e4b44;
+}
+
+.checkbox-label {
+  display: flex;
+  justify-content: center;
+}
+
+.checkbox-label input,
+.checkbox-row input {
+  width: 16px;
+  height: 16px;
 }
 
 .list-row,

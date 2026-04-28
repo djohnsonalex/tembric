@@ -52,6 +52,21 @@ Response shape:
 }
 ```
 
+`usage` is provider-reported, best-effort telemetry. If a provider does not return a reliable value, Tembric returns `null` for that field instead of `0`.
+
+The response may include non-blocking warnings, usually for capability-planner issues that did not prevent text-only execution:
+
+```json
+{
+  "warnings": [
+    {
+      "code": "UNKNOWN_MODEL",
+      "message": "Provider \"xai\" model \"grok-new-preview\" is not in Tembric's capability registry."
+    }
+  ]
+}
+```
+
 These examples are intentionally raw. V1 does not include a JavaScript SDK; apps should call the stable HTTP endpoint directly.
 
 ## Security Note

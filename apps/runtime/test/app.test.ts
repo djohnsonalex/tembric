@@ -187,6 +187,55 @@ describe("runtime app", () => {
     });
   });
 
+  it("returns null usage fields when provider usage is unknown", async () => {
+    const provider: ProviderAdapter = {
+      provider: "openai",
+      async execute(input) {
+        return {
+          output: {
+            kind: "text",
+            text: "Output without usage."
+          },
+          provider: "openai",
+          model: input.model,
+          usage: {
+            inputTokens: null,
+            outputTokens: null,
+            totalTokens: null
+          },
+          raw: null
+        };
+      }
+    };
+    const tempApp = createApp({
+      projectRoot: starterProjectRoot,
+      providerRegistry: createProviderRegistry([provider])
+    });
+
+    try {
+      const response = await tempApp.inject({
+        method: "POST",
+        url: "/v1/prompts/summarize-feedback/run",
+        payload: {
+          variables: {
+            feedback_text: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        usage: {
+          input_tokens: null,
+          output_tokens: null,
+          total_tokens: null
+        }
+      });
+    } finally {
+      await tempApp.close();
+    }
+  });
+
   it("requires a bearer token for public execution when configured", async () => {
     const providerCalls = { count: 0 };
     const tempApp = createApp({
@@ -780,7 +829,7 @@ describe("runtime app", () => {
     }
   });
 
-  it("rejects unknown models before provider execution", async () => {
+  it("executes published text prompts with unknown models and returns warnings", async () => {
     const tempProject = await createTempProject({
       slug: "unknown-model",
       model: "gpt-custom-preview"
@@ -798,6 +847,58 @@ describe("runtime app", () => {
         payload: {
           variables: {
             [tempProject.variableName]: "Users are confused by onboarding."
+          }
+        }
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        prompt: {
+          slug: "unknown-model",
+          version: 1
+        },
+        warnings: [
+          {
+            code: "UNKNOWN_MODEL",
+            message: 'Provider "openai" model "gpt-custom-preview" is not in Tembric\'s capability registry.'
+          }
+        ]
+      });
+      expect(providerCalls.count).toBe(1);
+    } finally {
+      await tempApp.close();
+      await rm(tempProject.root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects unknown models for published structured-output prompts before provider execution", async () => {
+    const tempProject = await createTempProject({
+      slug: "unknown-structured-model",
+      model: "gpt-custom-preview",
+      outputSchema: {
+        type: "object",
+        properties: {
+          category: {
+            type: "string"
+          }
+        },
+        required: ["category"],
+        additionalProperties: false
+      }
+    });
+    const providerCalls = { count: 0 };
+    const tempApp = createApp({
+      projectRoot: tempProject.root,
+      providerRegistry: createProviderRegistry([createTrackingProvider(providerCalls)])
+    });
+
+    try {
+      const response = await tempApp.inject({
+        method: "POST",
+        url: `/v1/prompts/${tempProject.slug}/run`,
+        payload: {
+          variables: {
+            [tempProject.variableName]: "Customer says they were billed twice and needs a refund."
           }
         }
       });

@@ -58,10 +58,13 @@ Recommended for internet-facing prompt execution:
 TEMBRIC_EXECUTION_TOKEN=use_a_different_long_random_secret
 ```
 
-Required for prompts that use OpenAI:
+Required for prompts that use each direct provider:
 
 ```txt
 OPENAI_API_KEY=your_openai_key
+ANTHROPIC_API_KEY=your_anthropic_key
+GOOGLE_API_KEY=your_google_key
+XAI_API_KEY=your_xai_key
 ```
 
 Runtime configuration:
@@ -81,7 +84,7 @@ TEMBRIC_BUNDLE_PATH=/data/bundle.json
 
 Use host-managed secrets for these values. Do not bake provider keys or deploy tokens into the Docker image.
 
-OpenAI is the only real transport adapter currently implemented. The V1 provider model reserves direct provider key names for Anthropic, Google, and xAI, but those transport adapters are still future work.
+Set only the provider keys your deployed prompts need. Runtime bundles never include provider secrets.
 
 ## Build And Run With Docker
 
@@ -107,6 +110,9 @@ docker run --rm \
   -e TEMBRIC_DEPLOY_TOKEN=replace_with_a_long_random_secret \
   -e TEMBRIC_EXECUTION_TOKEN=replace_with_a_different_long_random_secret \
   -e OPENAI_API_KEY=replace_with_your_openai_key \
+  -e ANTHROPIC_API_KEY=replace_with_your_anthropic_key \
+  -e GOOGLE_API_KEY=replace_with_your_google_key \
+  -e XAI_API_KEY=replace_with_your_xai_key \
   tembric-runtime
 ```
 
@@ -120,6 +126,9 @@ docker run --rm `
   -e TEMBRIC_DEPLOY_TOKEN=replace_with_a_long_random_secret `
   -e TEMBRIC_EXECUTION_TOKEN=replace_with_a_different_long_random_secret `
   -e OPENAI_API_KEY=replace_with_your_openai_key `
+  -e ANTHROPIC_API_KEY=replace_with_your_anthropic_key `
+  -e GOOGLE_API_KEY=replace_with_your_google_key `
+  -e XAI_API_KEY=replace_with_your_xai_key `
   tembric-runtime
 ```
 

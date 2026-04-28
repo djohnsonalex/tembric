@@ -6,6 +6,10 @@ import {
   resolveDefaultProjectsDirectory,
   type DirectoryPickerImplementation
 } from "./folder-picker.js";
+import {
+  createDefaultDeployCredentialStore,
+  type DeployCredentialStore
+} from "./deploy-credentials.js";
 
 export interface StudioServerState {
   getCurrentProjectRoot(): string | undefined;
@@ -19,6 +23,7 @@ export interface StudioServerOptions {
   state: StudioServerState;
   fetchImplementation: typeof fetch;
   directoryPickerImplementation: DirectoryPickerImplementation;
+  deployCredentialStore: DeployCredentialStore;
 }
 
 export function resolveDefaultStarterProjectPath(): string {
@@ -47,6 +52,7 @@ export function createDefaultStudioServerOptions(): StudioServerOptions {
     defaultProjectsDirectory: process.env.TEMBRIC_PROJECTS_DIRECTORY ?? resolveDefaultProjectsDirectory(),
     state: createStudioServerState(process.env.TEMBRIC_PROJECT_PATH),
     fetchImplementation: fetch,
-    directoryPickerImplementation: pickDirectory
+    directoryPickerImplementation: pickDirectory,
+    deployCredentialStore: createDefaultDeployCredentialStore()
   };
 }

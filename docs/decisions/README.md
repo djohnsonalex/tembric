@@ -48,3 +48,4 @@ Use sequential, kebab-case filenames:
 - [0006 Docker-First Runtime Deployment](0006-docker-first-runtime-deployment.md)
 - [0007 Public Execution Token](0007-public-execution-token.md)
 - [0008 V1 Scope Correction](0008-v1-scope-correction.md)
+- [0009 Direct Provider Transports And Execution Response](0009-direct-provider-transports-and-execution-response.md)

@@ -43,9 +43,9 @@ export interface ExecutePromptInput {
 }
 
 export interface PromptUsage {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
 }
 
 export type PromptExecutionOutput =

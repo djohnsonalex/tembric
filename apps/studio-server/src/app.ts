@@ -23,6 +23,7 @@ import {
   type StudioServerOptions,
   type StudioServerState
 } from "./config.js";
+import type { DeployCredentialKey } from "./deploy-credentials.js";
 import {
   createVersionFromDraft,
   getNextPromptVersionNumber,
@@ -58,12 +59,17 @@ interface PlaygroundRunBody {
 
 interface DeployProjectBody {
   remote_runtime_url: string;
-  deploy_token: string;
+  deploy_token?: string;
+  remember_deploy_token?: boolean;
 }
 
 interface ReleaseStatusBody {
   remote_runtime_url?: string;
   deploy_token?: string;
+}
+
+interface DeployCredentialBody {
+  remote_runtime_url: string;
 }
 
 interface UpdateProjectConfigBody {
@@ -121,9 +127,10 @@ const deployProjectBodySchema = {
   type: "object",
   properties: {
     remote_runtime_url: { type: "string", minLength: 1 },
-    deploy_token: { type: "string", minLength: 1 }
+    deploy_token: { type: "string", minLength: 1 },
+    remember_deploy_token: { type: "boolean" }
   },
-  required: ["remote_runtime_url", "deploy_token"],
+  required: ["remote_runtime_url"],
   additionalProperties: false
 } as const;
 
@@ -151,6 +158,15 @@ const pickFolderBodySchema = {
     title: { type: "string", minLength: 1 },
     initial_path: { type: "string", minLength: 1 }
   },
+  additionalProperties: false
+} as const;
+
+const deployCredentialBodySchema = {
+  type: "object",
+  properties: {
+    remote_runtime_url: { type: "string", minLength: 1 }
+  },
+  required: ["remote_runtime_url"],
   additionalProperties: false
 } as const;
 
@@ -400,14 +416,59 @@ function normalizeRemoteDeployStatus(value: unknown): RemoteDeployStatusView | n
   };
 }
 
+function createDeployCredentialKey(
+  project: LoadedProject,
+  remoteRuntimeUrl: string
+): DeployCredentialKey {
+  return {
+    projectId: project.config.project_id,
+    remoteRuntimeUrl: normalizeRuntimeUrl(remoteRuntimeUrl)
+  };
+}
+
+async function resolveDeployToken(input: {
+  project: LoadedProject;
+  remoteRuntimeUrl: string;
+  explicitDeployToken?: string | undefined;
+  options: Pick<StudioServerOptions, "deployCredentialStore">;
+}): Promise<string | undefined> {
+  const explicitDeployToken = input.explicitDeployToken?.trim();
+
+  if (explicitDeployToken) {
+    return explicitDeployToken;
+  }
+
+  return input.options.deployCredentialStore.get(
+    createDeployCredentialKey(input.project, input.remoteRuntimeUrl)
+  );
+}
+
 async function loadRemoteDeployState(
   body: ReleaseStatusBody | undefined,
-  options: Pick<StudioServerOptions, "fetchImplementation">
+  project: LoadedProject,
+  options: Pick<StudioServerOptions, "fetchImplementation" | "deployCredentialStore">
 ): Promise<Omit<ReleaseRemoteState, "project_matches">> {
   const remoteRuntimeUrl = body?.remote_runtime_url?.trim();
-  const deployToken = body?.deploy_token?.trim();
 
-  if (!remoteRuntimeUrl || !deployToken) {
+  if (!remoteRuntimeUrl) {
+    return {
+      checked: false,
+      error: null,
+      active_source: null,
+      project_root: null,
+      bundle_path: null,
+      bundle: null
+    };
+  }
+
+  const deployToken = await resolveDeployToken({
+    project,
+    remoteRuntimeUrl,
+    explicitDeployToken: body?.deploy_token,
+    options
+  });
+
+  if (!deployToken) {
     return {
       checked: false,
       error: null,
@@ -602,6 +663,7 @@ export interface CreateStudioServerAppOptions {
   state?: StudioServerState;
   fetchImplementation?: typeof fetch;
   directoryPickerImplementation?: StudioServerOptions["directoryPickerImplementation"];
+  deployCredentialStore?: StudioServerOptions["deployCredentialStore"];
 }
 
 export function createApp(options: CreateStudioServerAppOptions = {}): FastifyInstance {
@@ -613,7 +675,8 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
     state: options.state ?? defaults.state,
     fetchImplementation: options.fetchImplementation ?? defaults.fetchImplementation,
     directoryPickerImplementation:
-      options.directoryPickerImplementation ?? defaults.directoryPickerImplementation
+      options.directoryPickerImplementation ?? defaults.directoryPickerImplementation,
+    deployCredentialStore: options.deployCredentialStore ?? defaults.deployCredentialStore
   };
   const app = Fastify({
     logger: true
@@ -882,6 +945,51 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
     }
   );
 
+  app.post<{ Body: DeployCredentialBody }>(
+    "/api/deploy/credential/status",
+    {
+      schema: {
+        body: deployCredentialBodySchema
+      }
+    },
+    async (request, reply) => {
+      const project = await readCurrentProject(studioOptions.state);
+      const remoteRuntimeUrl = normalizeRuntimeUrl(request.body.remote_runtime_url);
+      const deployToken = await studioOptions.deployCredentialStore.get(
+        createDeployCredentialKey(project, remoteRuntimeUrl)
+      );
+
+      return reply.send({
+        configured: Boolean(deployToken),
+        storage_kind: studioOptions.deployCredentialStore.storageKind,
+        can_persist: studioOptions.deployCredentialStore.canPersist
+      });
+    }
+  );
+
+  app.post<{ Body: DeployCredentialBody }>(
+    "/api/deploy/credential/clear",
+    {
+      schema: {
+        body: deployCredentialBodySchema
+      }
+    },
+    async (request, reply) => {
+      const project = await readCurrentProject(studioOptions.state);
+      const remoteRuntimeUrl = normalizeRuntimeUrl(request.body.remote_runtime_url);
+      await studioOptions.deployCredentialStore.delete(
+        createDeployCredentialKey(project, remoteRuntimeUrl)
+      );
+
+      return reply.send({
+        ok: true,
+        configured: false,
+        storage_kind: studioOptions.deployCredentialStore.storageKind,
+        can_persist: studioOptions.deployCredentialStore.canPersist
+      });
+    }
+  );
+
   app.post<{ Body: DeployProjectBody }>(
     "/api/deploy",
     {
@@ -892,6 +1000,22 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
     async (request, reply) => {
       const currentProject = await readCurrentProject(studioOptions.state);
       const remoteRuntimeUrl = normalizeRuntimeUrl(request.body.remote_runtime_url);
+      const deployToken = await resolveDeployToken({
+        project: currentProject,
+        remoteRuntimeUrl,
+        explicitDeployToken: request.body.deploy_token,
+        options: studioOptions
+      });
+
+      if (!deployToken) {
+        return reply.code(400).send({
+          error: {
+            code: "DEPLOY_TOKEN_REQUIRED",
+            message: "Enter a deploy token or remember one on this device before deploying."
+          }
+        });
+      }
+
       const updatedConfig: TembricProjectConfig = {
         ...currentProject.config,
         remote_runtime_url: remoteRuntimeUrl
@@ -904,12 +1028,19 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
       const response = await studioOptions.fetchImplementation(`${remoteRuntimeUrl}/internal/deploy`, {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${request.body.deploy_token}`,
+          "Authorization": `Bearer ${deployToken}`,
           "Content-Type": "application/json"
         },
         body: JSON.stringify(bundle)
       });
       const responseBody = (await response.json().catch(() => null)) as unknown;
+
+      if (response.ok && request.body.remember_deploy_token && request.body.deploy_token?.trim()) {
+        await studioOptions.deployCredentialStore.set(
+          createDeployCredentialKey(project, remoteRuntimeUrl),
+          request.body.deploy_token.trim()
+        );
+      }
 
       return reply.code(response.status).send(responseBody);
     }
@@ -923,14 +1054,38 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
       }
     },
     async (request, reply) => {
+      const currentProject = await readCurrentProject(studioOptions.state);
       const remoteRuntimeUrl = normalizeRuntimeUrl(request.body.remote_runtime_url);
+      const deployToken = await resolveDeployToken({
+        project: currentProject,
+        remoteRuntimeUrl,
+        explicitDeployToken: request.body.deploy_token,
+        options: studioOptions
+      });
+
+      if (!deployToken) {
+        return reply.code(400).send({
+          error: {
+            code: "DEPLOY_TOKEN_REQUIRED",
+            message: "Enter a deploy token or remember one on this device before checking the deployed runtime."
+          }
+        });
+      }
+
       const response = await studioOptions.fetchImplementation(`${remoteRuntimeUrl}/internal/deploy/status`, {
         method: "GET",
         headers: {
-          "Authorization": `Bearer ${request.body.deploy_token}`
+          "Authorization": `Bearer ${deployToken}`
         }
       });
       const responseBody = (await response.json().catch(() => null)) as unknown;
+
+      if (response.ok && request.body.remember_deploy_token && request.body.deploy_token?.trim()) {
+        await studioOptions.deployCredentialStore.set(
+          createDeployCredentialKey(currentProject, remoteRuntimeUrl),
+          request.body.deploy_token.trim()
+        );
+      }
 
       return reply.code(response.status).send(responseBody);
     }
@@ -945,7 +1100,7 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
     },
     async (request, reply) => {
       const project = await readCurrentProject(studioOptions.state);
-      const remoteState = await loadRemoteDeployState(request.body, studioOptions);
+      const remoteState = await loadRemoteDeployState(request.body, project, studioOptions);
 
       return reply.send(await createReleaseStatusView(project, remoteState));
     }

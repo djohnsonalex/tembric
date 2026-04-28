@@ -5,8 +5,10 @@ import {
 } from "react";
 
 import {
+  clearDeployCredential,
   createProject,
   deployProject,
+  getDeployCredentialStatus,
   getRemoteDeployStatus,
   getReleaseStatus,
   getProject,
@@ -21,31 +23,40 @@ import {
   updateProjectConfig
 } from "../api";
 import type {
+  DeployCredentialStatus,
   PlaygroundResult,
   PromptDetail,
   PromptDraft,
   PromptSummary,
   PromptVersion,
   ProjectView,
-  ProviderName,
   ReleasePromptState,
   ReleaseStatus,
   RemoteDeployStatus,
+  RuntimeBundleSummary,
   RuntimeDeployResponse,
   RuntimeStatus,
   StudioStatus
 } from "../types";
 import { ContextRail } from "./context-rail";
 import { formatJson, formatVersion, getEndpoint } from "./format";
+import {
+  applyModelConfigPatch,
+  EditorView,
+  isGpt5TemperatureUnsupported,
+  type ModelConfigPatch
+} from "./editor-view";
+import { PlaygroundView } from "./playground-view";
 import { Badge, Button, StatusStrip } from "./primitives";
 import { ReleaseStateBadge } from "./release-state";
 import { RuntimeView } from "./runtime-view";
+import {
+  createVariablesFromSchema,
+  findTemplateVariables,
+  parseJsonObject
+} from "./variable-schema";
 
 type View = "home" | "project" | "editor" | "playground" | "versions" | "runtime" | "settings";
-type ModelConfigPatch = Omit<Partial<PromptDraft["model_config"]>, "temperature" | "max_tokens"> & {
-  temperature?: number | undefined;
-  max_tokens?: number | undefined;
-};
 
 const defaultVariablesSchema = {
   type: "object",
@@ -74,13 +85,6 @@ const defaultDraft: PromptDraft = {
   output_schema: null
 };
 
-const providerModelSuggestions: Record<ProviderName, string[]> = {
-  openai: ["gpt-5-mini", "gpt-5", "gpt-4.1-mini"],
-  anthropic: ["claude-sonnet-4", "claude-haiku-4.5"],
-  google: ["gemini-2.5-flash", "gemini-2.5-pro"],
-  xai: ["grok-4"]
-};
-
 function cloneDraft(draft: PromptDraft): PromptDraft {
   return structuredClone(draft);
 }
@@ -97,36 +101,12 @@ function draftFromVersion(version: PromptVersion): PromptDraft {
   };
 }
 
-function parseJsonObject(label: string, value: string): Record<string, unknown> {
-  const parsed = JSON.parse(value) as unknown;
-
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`${label} must be a JSON object.`);
-  }
-
-  return parsed as Record<string, unknown>;
-}
-
 function getPublishedVersion(prompt: PromptDetail | null): PromptVersion | undefined {
   return prompt?.versions.find((version) => version.version === prompt.published_version);
 }
 
 function getLatestVersion(prompt: PromptDetail | null): PromptVersion | undefined {
   return prompt?.versions[0];
-}
-
-function getSchemaProperties(schema: Record<string, unknown>): string[] {
-  const properties = schema.properties;
-
-  if (typeof properties !== "object" || properties === null || Array.isArray(properties)) {
-    return [];
-  }
-
-  return Object.keys(properties);
-}
-
-function buildVariablesFromSchema(schema: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(getSchemaProperties(schema).map((property) => [property, ""]));
 }
 
 function slugifyProjectName(name: string): string {
@@ -158,52 +138,77 @@ function formatSessionTimestamp(): string {
   return new Date().toLocaleString();
 }
 
+interface DeployTargetLocalState {
+  last_checked_at: string | null;
+  last_deployed_at: string | null;
+  active_source: RemoteDeployStatus["active_source"] | null;
+  project_root: string | null;
+  bundle_path: string | null;
+  bundle: RuntimeBundleSummary | null;
+}
+
+function getDeployTargetLocalStateKey(projectId: string, remoteRuntimeUrl: string): string {
+  return `tembric:deploy-target:${projectId}:${normalizeRuntimeUrl(remoteRuntimeUrl)}`;
+}
+
+function readDeployTargetLocalState(
+  project: ProjectView | null,
+  remoteRuntimeUrl: string
+): DeployTargetLocalState | null {
+  if (!project || !remoteRuntimeUrl.trim()) {
+    return null;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(
+      getDeployTargetLocalStateKey(project.config.project_id, remoteRuntimeUrl)
+    );
+
+    return raw ? JSON.parse(raw) as DeployTargetLocalState : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDeployTargetLocalState(
+  project: ProjectView | null,
+  remoteRuntimeUrl: string,
+  state: DeployTargetLocalState
+) {
+  if (!project || !remoteRuntimeUrl.trim()) {
+    return;
+  }
+
+  try {
+    window.localStorage.setItem(
+      getDeployTargetLocalStateKey(project.config.project_id, remoteRuntimeUrl),
+      JSON.stringify(state)
+    );
+  } catch {
+    // Local deploy status is a convenience cache, not source-of-truth project data.
+  }
+}
+
+function localStateToRemoteDeployStatus(state: DeployTargetLocalState): RemoteDeployStatus | null {
+  if (!state.active_source) {
+    return null;
+  }
+
+  return {
+    ok: true,
+    active_source: state.active_source,
+    project_root: state.project_root,
+    bundle_path: state.bundle_path,
+    bundle: state.bundle
+  };
+}
+
 function getDraftSnapshotKey(input: {
   draft: PromptDraft;
   schemaText: string;
   outputSchemaText: string;
 }): string {
   return JSON.stringify(input);
-}
-
-function isGpt5TemperatureUnsupported(draft: PromptDraft): boolean {
-  return draft.model_config.target.provider === "openai"
-    && draft.model_config.model.trim().toLowerCase().startsWith("gpt-5");
-}
-
-function applyModelConfigPatch(
-  current: PromptDraft["model_config"],
-  patch: ModelConfigPatch
-): PromptDraft["model_config"] {
-  const next = {
-    ...current
-  };
-
-  if (patch.target) {
-    next.target = patch.target;
-  }
-
-  if (typeof patch.model === "string") {
-    next.model = patch.model;
-  }
-
-  if ("temperature" in patch) {
-    if (typeof patch.temperature === "number") {
-      next.temperature = patch.temperature;
-    } else {
-      delete next.temperature;
-    }
-  }
-
-  if ("max_tokens" in patch) {
-    if (typeof patch.max_tokens === "number") {
-      next.max_tokens = patch.max_tokens;
-    } else {
-      delete next.max_tokens;
-    }
-  }
-
-  return next;
 }
 
 export function App() {
@@ -213,6 +218,8 @@ export function App() {
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [remoteRuntimeUrl, setRemoteRuntimeUrl] = useState("");
   const [deployToken, setDeployToken] = useState("");
+  const [rememberDeployToken, setRememberDeployToken] = useState(true);
+  const [deployCredentialStatus, setDeployCredentialStatus] = useState<DeployCredentialStatus | null>(null);
   const [deployResult, setDeployResult] = useState<RuntimeDeployResponse | null>(null);
   const [remoteDeployStatus, setRemoteDeployStatus] = useState<RemoteDeployStatus | null>(null);
   const [releaseStatus, setReleaseStatus] = useState<ReleaseStatus | null>(null);
@@ -263,7 +270,24 @@ export function App() {
   }, [project?.root_path, project?.config.remote_runtime_url]);
 
   useEffect(() => {
-    const nextVariables = buildVariablesFromSchema(draft.variables_schema);
+    if (!project || !remoteRuntimeUrl.trim()) {
+      setDeployCredentialStatus(null);
+      setLastRuntimeCheckedAt(null);
+      setLastRuntimeDeployedAt(null);
+      return;
+    }
+
+    const normalizedRemoteRuntimeUrl = normalizeRuntimeUrl(remoteRuntimeUrl);
+    const localState = readDeployTargetLocalState(project, normalizedRemoteRuntimeUrl);
+
+    setLastRuntimeCheckedAt(localState?.last_checked_at ?? null);
+    setLastRuntimeDeployedAt(localState?.last_deployed_at ?? null);
+    setRemoteDeployStatus(localState ? localStateToRemoteDeployStatus(localState) : null);
+    void refreshDeployCredentialStatus(normalizedRemoteRuntimeUrl);
+  }, [project?.config.project_id, remoteRuntimeUrl]);
+
+  useEffect(() => {
+    const nextVariables = createVariablesFromSchema(draft.variables_schema);
     setPlaygroundVariables(nextVariables);
     setPlaygroundVariablesText(formatJson(nextVariables));
   }, [draft.variables_schema]);
@@ -287,6 +311,10 @@ export function App() {
   );
   const hasUnsupportedTemperature = isGpt5TemperatureUnsupported(draft)
     && typeof draft.model_config.temperature === "number";
+  const templateVariables = useMemo(
+    () => findTemplateVariables(draft.system_prompt, draft.user_template),
+    [draft.system_prompt, draft.user_template]
+  );
 
   useEffect(() => {
     if (!isDraftDirty) {
@@ -345,6 +373,28 @@ export function App() {
         schemaText: nextSchemaText,
         outputSchemaText: nextOutputSchemaText
       }));
+    }
+  }
+
+  function handleVariablesSchemaChange(variablesSchema: Record<string, unknown>) {
+    setDraft((current) => ({
+      ...current,
+      variables_schema: variablesSchema
+    }));
+    setSchemaText(formatJson(variablesSchema));
+  }
+
+  function handleSchemaTextChange(value: string) {
+    setSchemaText(value);
+
+    try {
+      const variablesSchema = parseJsonObject("Variables schema", value);
+      setDraft((current) => ({
+        ...current,
+        variables_schema: variablesSchema
+      }));
+    } catch {
+      // Keep invalid raw JSON in the editor so save/run can surface the parse error.
     }
   }
 
@@ -465,6 +515,39 @@ export function App() {
       setReleaseStatus(nextReleaseStatus);
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : "Unknown release status error.");
+    }
+  }
+
+  async function refreshDeployCredentialStatus(remoteRuntimeUrlInput = remoteRuntimeUrl) {
+    if (!project || !remoteRuntimeUrlInput.trim()) {
+      setDeployCredentialStatus(null);
+      return;
+    }
+
+    try {
+      const status = await getDeployCredentialStatus({
+        remoteRuntimeUrl: normalizeRuntimeUrl(remoteRuntimeUrlInput)
+      });
+      setDeployCredentialStatus(status);
+    } catch (caughtError) {
+      setDeployCredentialStatus(null);
+      setError(caughtError instanceof Error ? caughtError.message : "Unknown deploy credential status error.");
+    }
+  }
+
+  async function handleClearDeployCredential() {
+    if (!remoteRuntimeUrl.trim()) {
+      return;
+    }
+
+    const status = await runAction(
+      () => clearDeployCredential({ remoteRuntimeUrl: normalizeRuntimeUrl(remoteRuntimeUrl) }),
+      "Deploy token cleared from this device"
+    );
+
+    if (status) {
+      setDeployCredentialStatus(status);
+      setDeployToken("");
     }
   }
 
@@ -616,6 +699,25 @@ export function App() {
     }
   }
 
+  function rememberDeployTargetState(input: {
+    remoteRuntimeUrl: string;
+    checkedAt: string;
+    deployedAt?: string | null;
+    remoteStatus: RemoteDeployStatus;
+  }) {
+    const previousState = readDeployTargetLocalState(project, input.remoteRuntimeUrl);
+    const nextState: DeployTargetLocalState = {
+      last_checked_at: input.checkedAt,
+      last_deployed_at: input.deployedAt ?? previousState?.last_deployed_at ?? null,
+      active_source: input.remoteStatus.active_source,
+      project_root: input.remoteStatus.project_root,
+      bundle_path: input.remoteStatus.bundle_path,
+      bundle: input.remoteStatus.bundle
+    };
+
+    writeDeployTargetLocalState(project, input.remoteRuntimeUrl, nextState);
+  }
+
   async function handleDeployProject() {
     if (!confirmDeployPreflight()) {
       return;
@@ -624,7 +726,11 @@ export function App() {
     const normalizedRemoteRuntimeUrl = normalizeRuntimeUrl(remoteRuntimeUrl);
     setRemoteRuntimeUrl(normalizedRemoteRuntimeUrl);
     const result = await runAction(
-      () => deployProject({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken }),
+      () => deployProject({
+        remoteRuntimeUrl: normalizedRemoteRuntimeUrl,
+        deployToken,
+        rememberDeployToken
+      }),
       "Deployed runtime bundle"
     );
 
@@ -633,13 +739,21 @@ export function App() {
       setDeployResult(result);
       setLastRuntimeCheckedAt(checkedAt);
       setLastRuntimeDeployedAt(checkedAt);
-      setRemoteDeployStatus({
+      const nextRemoteDeployStatus: RemoteDeployStatus = {
         ok: true,
         active_source: "bundle",
         project_root: null,
         bundle_path: null,
         bundle: result.bundle
+      };
+      setRemoteDeployStatus(nextRemoteDeployStatus);
+      rememberDeployTargetState({
+        remoteRuntimeUrl: normalizedRemoteRuntimeUrl,
+        checkedAt,
+        deployedAt: checkedAt,
+        remoteStatus: nextRemoteDeployStatus
       });
+      await refreshDeployCredentialStatus(normalizedRemoteRuntimeUrl);
       await refreshProject();
       await refreshReleaseStatus({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken, allowWithoutProject: true });
     }
@@ -649,13 +763,23 @@ export function App() {
     const normalizedRemoteRuntimeUrl = normalizeRuntimeUrl(remoteRuntimeUrl);
     setRemoteRuntimeUrl(normalizedRemoteRuntimeUrl);
     const nextStatus = await runAction(
-      () => getRemoteDeployStatus({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken }),
+      () => getRemoteDeployStatus({
+        remoteRuntimeUrl: normalizedRemoteRuntimeUrl,
+        deployToken,
+        rememberDeployToken
+      }),
       "Deployed runtime status loaded"
     );
 
     if (nextStatus) {
+      const checkedAt = formatSessionTimestamp();
       setRemoteDeployStatus(nextStatus);
-      setLastRuntimeCheckedAt(formatSessionTimestamp());
+      setLastRuntimeCheckedAt(checkedAt);
+      rememberDeployTargetState({
+        remoteRuntimeUrl: normalizedRemoteRuntimeUrl,
+        checkedAt,
+        remoteStatus: nextStatus
+      });
       if (project && project.config.remote_runtime_url !== normalizedRemoteRuntimeUrl) {
         try {
           const updatedProject = await updateProjectConfig({
@@ -667,6 +791,7 @@ export function App() {
           setError(caughtError instanceof Error ? caughtError.message : "Unknown project config error.");
         }
       }
+      await refreshDeployCredentialStatus(normalizedRemoteRuntimeUrl);
       await refreshReleaseStatus({ remoteRuntimeUrl: normalizedRemoteRuntimeUrl, deployToken, allowWithoutProject: true });
     }
   }
@@ -742,9 +867,11 @@ export function App() {
             selectedReleaseState={selectedReleaseState}
             schemaText={schemaText}
             outputSchemaText={outputSchemaText}
+            templateVariables={templateVariables}
             hasUnsupportedTemperature={hasUnsupportedTemperature}
             onDraftChange={setDraft}
-            onSchemaTextChange={setSchemaText}
+            onVariablesSchemaChange={handleVariablesSchemaChange}
+            onSchemaTextChange={handleSchemaTextChange}
             onOutputSchemaTextChange={setOutputSchemaText}
             onModelConfigChange={updateModelConfig}
             onSave={() => void handleSaveVersion(false)}
@@ -785,6 +912,8 @@ export function App() {
             runtimeStatus={runtimeStatus}
             remoteRuntimeUrl={remoteRuntimeUrl}
             deployToken={deployToken}
+            rememberDeployToken={rememberDeployToken}
+            deployCredentialStatus={deployCredentialStatus}
             deployResult={deployResult}
             remoteDeployStatus={remoteDeployStatus}
             releaseStatus={releaseStatus}
@@ -795,9 +924,12 @@ export function App() {
             isDraftDirty={isDraftDirty}
             onRemoteRuntimeUrlChange={setRemoteRuntimeUrl}
             onDeployTokenChange={setDeployToken}
+            onRememberDeployTokenChange={setRememberDeployToken}
+            onClearDeployToken={() => void handleClearDeployCredential()}
             onRefresh={() => {
               void refreshRuntimeStatus();
               void refreshReleaseStatus({ remoteRuntimeUrl, deployToken, allowWithoutProject: true });
+              void refreshDeployCredentialStatus(remoteRuntimeUrl);
             }}
             onDeploy={() => void handleDeployProject()}
             onCheckRemote={() => void handleCheckRemoteDeployStatus()}
@@ -1016,273 +1148,6 @@ function ProjectViewScreen({
             <Button variant="primary" onClick={onNewPrompt}>Create prompt</Button>
           </div>
         )}
-      </div>
-    </section>
-  );
-}
-
-function EditorView({
-  draft,
-  prompt,
-  selectedPromptSummary,
-  selectedReleaseState,
-  schemaText,
-  outputSchemaText,
-  hasUnsupportedTemperature,
-  onDraftChange,
-  onSchemaTextChange,
-  onOutputSchemaTextChange,
-  onModelConfigChange,
-  onSave,
-  onSaveAndPublish,
-  onRun,
-  onLoadVersion
-}: {
-  draft: PromptDraft;
-  prompt: PromptDetail | null;
-  selectedPromptSummary: PromptSummary | undefined;
-  selectedReleaseState: ReleasePromptState | undefined;
-  schemaText: string;
-  outputSchemaText: string;
-  hasUnsupportedTemperature: boolean;
-  onDraftChange: (draft: PromptDraft) => void;
-  onSchemaTextChange: (value: string) => void;
-  onOutputSchemaTextChange: (value: string) => void;
-  onModelConfigChange: (patch: ModelConfigPatch) => void;
-  onSave: () => void;
-  onSaveAndPublish: () => void;
-  onRun: () => void;
-  onLoadVersion: (version: PromptVersion) => void;
-}) {
-  const provider = draft.model_config.target.provider;
-
-  return (
-    <section className="screen">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Prompt editor</p>
-          <h1>{draft.name}</h1>
-          <p>Save immutable versions, then publish the version your app should call.</p>
-        </div>
-        <div className="button-row">
-          <Button onClick={onRun}>Run in playground</Button>
-          <Button onClick={onSave}>Save version</Button>
-          <Button variant="primary" onClick={onSaveAndPublish}>Save and publish</Button>
-        </div>
-      </header>
-      <div className="grid editor-grid">
-        <div className="editor-stack">
-          <div className="panel">
-            <h2>Metadata</h2>
-            <div className="form-grid">
-              <label>
-                Name
-                <input value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} />
-              </label>
-              <label>
-                Slug
-                <input value={draft.slug} onChange={(event) => onDraftChange({ ...draft, slug: event.target.value })} />
-              </label>
-            </div>
-          </div>
-          <div className="panel">
-            <h2>System prompt</h2>
-            <textarea className="prompt-editor" value={draft.system_prompt} onChange={(event) => onDraftChange({ ...draft, system_prompt: event.target.value })} />
-          </div>
-          <div className="panel">
-            <h2>User template</h2>
-            <textarea className="prompt-editor tall" value={draft.user_template} onChange={(event) => onDraftChange({ ...draft, user_template: event.target.value })} />
-          </div>
-          <div className="panel">
-            <h2>Variables schema</h2>
-            <textarea className="code-editor" value={schemaText} onChange={(event) => onSchemaTextChange(event.target.value)} />
-          </div>
-          <div className="panel">
-            <h2>Output schema</h2>
-            <p className="muted small">Leave blank for text output.</p>
-            <textarea className="code-editor" value={outputSchemaText} onChange={(event) => onOutputSchemaTextChange(event.target.value)} />
-          </div>
-        </div>
-        <div className="panel sticky-panel">
-          <h2>Model</h2>
-          <label>
-            Provider
-            <select
-              value={provider}
-              onChange={(event) => {
-                const nextProvider = event.target.value as ProviderName;
-                onModelConfigChange({
-                  target: {
-                    kind: "direct",
-                    provider: nextProvider
-                  },
-                  model: providerModelSuggestions[nextProvider][0] ?? draft.model_config.model
-                });
-              }}
-            >
-              <option value="openai">OpenAI</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="google">Google Gemini</option>
-              <option value="xai">xAI</option>
-            </select>
-          </label>
-          <label>
-            Model
-            <input
-              list="model-suggestions"
-              value={draft.model_config.model}
-              onChange={(event) => onModelConfigChange({ model: event.target.value })}
-            />
-            <datalist id="model-suggestions">
-              {providerModelSuggestions[provider].map((model) => (
-                <option key={model} value={model} />
-              ))}
-            </datalist>
-          </label>
-          <label>
-            Temperature
-            <input
-              type="number"
-              min="0"
-              max="2"
-              step="0.1"
-              disabled={isGpt5TemperatureUnsupported(draft)}
-              value={draft.model_config.temperature ?? ""}
-              onChange={(event) => {
-                const nextTemperature = event.target.value ? Number(event.target.value) : undefined;
-                onModelConfigChange(
-                  typeof nextTemperature === "number"
-                    ? { temperature: nextTemperature }
-                    : { temperature: undefined }
-                );
-              }}
-            />
-          </label>
-          {hasUnsupportedTemperature && (
-            <div className="notice warning">GPT-5-family models do not support temperature. It will be omitted on save/run.</div>
-          )}
-          <label>
-            Max tokens
-            <input
-              type="number"
-              min="1"
-              value={draft.model_config.max_tokens ?? ""}
-              onChange={(event) => {
-                const nextMaxTokens = event.target.value ? Number(event.target.value) : undefined;
-                onModelConfigChange(
-                  typeof nextMaxTokens === "number"
-                    ? { max_tokens: nextMaxTokens }
-                    : { max_tokens: undefined }
-                );
-              }}
-            />
-          </label>
-          <div className="divider" />
-          <h2>Release</h2>
-          {selectedReleaseState ? (
-            <div className="release-mini">
-              <div className="mini-kv"><span>Latest saved</span><strong>{formatVersion(selectedReleaseState.latest_version)}</strong></div>
-              <div className="mini-kv"><span>Published locally</span><strong>{formatVersion(selectedReleaseState.local_published_version)}</strong></div>
-              <div className="mini-kv"><span>Deployed runtime</span><strong>{formatVersion(selectedReleaseState.remote_active_version)}</strong></div>
-              <ReleaseStateBadge state={selectedReleaseState.state} />
-            </div>
-          ) : (
-            <p className="muted small">Save the first version to create release state.</p>
-          )}
-          <div className="divider" />
-          <h2>Versions</h2>
-          {prompt?.versions.map((version) => (
-            <button className="version-row" key={version.id} onClick={() => onLoadVersion(version)}>
-              <strong>v{version.version}</strong>
-              <span className="version-badges">
-                {version.version === prompt.published_version && <Badge tone="success">Published locally</Badge>}
-                {selectedReleaseState?.remote_active_version === version.version && <Badge tone="neutral">Deployed runtime</Badge>}
-              </span>
-            </button>
-          )) ?? <p className="muted small">Save the first version to publish this prompt.</p>}
-          {selectedPromptSummary && (
-            <p className="muted small">Latest saved version: v{selectedPromptSummary.latest_version}</p>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function PlaygroundView({
-  draft,
-  variablesText,
-  variables,
-  result,
-  onVariablesTextChange,
-  onVariableChange,
-  onRun
-}: {
-  draft: PromptDraft;
-  variablesText: string;
-  variables: Record<string, unknown>;
-  result: PlaygroundResult | null;
-  onVariablesTextChange: (value: string) => void;
-  onVariableChange: (name: string, value: string) => void;
-  onRun: () => void;
-}) {
-  const properties = getSchemaProperties(draft.variables_schema);
-
-  return (
-    <section className="screen">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Playground</p>
-          <h1>{draft.name}</h1>
-          <p>Runs through the local runtime internal draft endpoint.</p>
-        </div>
-        <Button variant="primary" onClick={onRun}>Run prompt</Button>
-      </header>
-      <div className="grid two">
-        <div className="panel">
-          <h2>Variables</h2>
-          {properties.length > 0 && (
-            <div className="variable-list">
-              {properties.map((property) => (
-                <label key={property}>
-                  <code>{property}</code>
-                  <textarea
-                    value={String(variables[property] ?? "")}
-                    onChange={(event) => onVariableChange(property, event.target.value)}
-                  />
-                </label>
-              ))}
-            </div>
-          )}
-          <h3>Raw variables JSON</h3>
-          <textarea className="code-editor" value={variablesText} onChange={(event) => onVariablesTextChange(event.target.value)} />
-        </div>
-        <div className="panel">
-          <h2>Output</h2>
-          {result ? (
-            <div className="result">
-              <div className="result-meta">
-                <Badge tone="neutral">{result.provider}</Badge>
-                <Badge tone="neutral">{result.model}</Badge>
-                <Badge tone="success">{result.latency_ms}ms</Badge>
-              </div>
-              <pre>{formatJson("json" in result.output ? result.output.json : result.output.text)}</pre>
-              <div className="usage">
-                <span>Input {result.usage.input_tokens}</span>
-                <span>Output {result.usage.output_tokens}</span>
-                <span>Total {result.usage.total_tokens}</span>
-              </div>
-              {result.issues?.length ? (
-                <div className="notice warning">{result.issues.map((issue) => issue.message).join(" ")}</div>
-              ) : null}
-            </div>
-          ) : (
-            <div className="empty-state">
-              <h3>No run yet</h3>
-              <p>Enter variables and run the prompt to inspect normalized output.</p>
-            </div>
-          )}
-        </div>
       </div>
     </section>
   );

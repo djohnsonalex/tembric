@@ -91,6 +91,12 @@ export interface RuntimeDeployResponse {
   bundle: RuntimeBundleSummary;
 }
 
+export interface DeployCredentialStatus {
+  configured: boolean;
+  storage_kind: "secure" | "session";
+  can_persist: boolean;
+}
+
 export interface RemoteDeployStatus {
   ok: boolean;
   active_source: "project" | "bundle" | "none";
@@ -161,11 +167,15 @@ export interface PlaygroundResult {
         json: unknown;
       };
   usage: {
-    input_tokens: number;
-    output_tokens: number;
-    total_tokens: number;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    total_tokens: number | null;
   };
   latency_ms: number;
+  warnings?: Array<{
+    code: string;
+    message: string;
+  }>;
   issues?: Array<{
     code: string;
     severity: "warning" | "error";

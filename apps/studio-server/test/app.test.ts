@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createApp } from "../src/app.js";
 import { createStudioServerState } from "../src/config.js";
+import { createMemoryDeployCredentialStore } from "../src/deploy-credentials.js";
 
 function createRuntimeFetch() {
   let syncedProjectRoot: string | undefined;
@@ -470,6 +471,92 @@ describe("studio server app", () => {
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({
         selected_path: initialRoot
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("can remember deploy tokens outside project files", async () => {
+    const runtimeFetch = createRuntimeFetch();
+    const credentialStore = createMemoryDeployCredentialStore();
+    const initialRoot = await mkdtemp(path.join(tmpdir(), "tembric-credential-state-"));
+    tempRoots.push(initialRoot);
+
+    const app = createApp({
+      state: createStudioServerState(),
+      fetchImplementation: runtimeFetch.fetchImplementation,
+      runtimeBaseUrl: "http://127.0.0.1:3000",
+      deployCredentialStore: credentialStore
+    });
+
+    try {
+      await app.inject({
+        method: "POST",
+        url: "/api/projects/create",
+        payload: {
+          parent_directory: initialRoot,
+          project_name: "Credential State"
+        }
+      });
+
+      await app.inject({
+        method: "POST",
+        url: "/api/prompts/example-prompt/versions",
+        payload: {
+          prompt: createPromptDraft()
+        }
+      });
+
+      const deployResponse = await app.inject({
+        method: "POST",
+        url: "/api/deploy",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test",
+          deploy_token: "deploy-secret",
+          remember_deploy_token: true
+        }
+      });
+
+      expect(deployResponse.statusCode).toBe(200);
+
+      const credentialStatusResponse = await app.inject({
+        method: "POST",
+        url: "/api/deploy/credential/status",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test"
+        }
+      });
+
+      expect(credentialStatusResponse.statusCode).toBe(200);
+      expect(credentialStatusResponse.json()).toMatchObject({
+        configured: true,
+        storage_kind: "session",
+        can_persist: false
+      });
+
+      const statusWithoutTokenResponse = await app.inject({
+        method: "POST",
+        url: "/api/deploy/status",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test"
+        }
+      });
+
+      expect(statusWithoutTokenResponse.statusCode).toBe(200);
+      expect(runtimeFetch.getStatusAuthorization()).toBe("Bearer deploy-secret");
+
+      const clearResponse = await app.inject({
+        method: "POST",
+        url: "/api/deploy/credential/clear",
+        payload: {
+          remote_runtime_url: "http://runtime.example.test"
+        }
+      });
+
+      expect(clearResponse.statusCode).toBe(200);
+      expect(clearResponse.json()).toMatchObject({
+        configured: false
       });
     } finally {
       await app.close();

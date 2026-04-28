@@ -216,6 +216,18 @@ function createIssue(
   };
 }
 
+function createIssueWithSeverity(
+  code: CapabilityIssue["code"],
+  message: string,
+  severity: CapabilityIssue["severity"]
+): CapabilityIssue {
+  return {
+    code,
+    message,
+    severity
+  };
+}
+
 function findCapabilityProfile(provider: string, model: string): CapabilityProfile | undefined {
   const normalizedProvider = normalizeProvider(provider);
   const normalizedModel = normalizeModel(model);
@@ -357,10 +369,10 @@ export function resolveExecutionPlan(input: ResolveExecutionPlanInput): ResolveE
 
   if (!capabilities.known) {
     issues.push(
-      createIssue(
+      createIssueWithSeverity(
         "UNKNOWN_MODEL",
         `Provider "${input.provider}" model "${input.model}" is not in Tembric's capability registry.`,
-        input.intent
+        input.intent === "published" && input.outputSchema ? "error" : "warning"
       )
     );
   }

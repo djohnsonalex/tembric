@@ -54,6 +54,7 @@ Common commands:
 - `pnpm studio:dev`
 - `pnpm runtime:live`
 - `pnpm smoke:starter-project`
+- `pnpm smoke:providers`
 
 ## Handoff
 
@@ -92,4 +93,4 @@ Apps call the runtime through the stable prompt execution endpoint. See [App Int
 
 The repo now has the core release/runtime loop in place: local prompt authoring, version publishing, runtime-backed testing, validated bundle deploys, deployed-state visibility, and Docker-first runtime packaging.
 
-The remaining V1 priorities are direct Anthropic, Google/Gemini, and xAI/Grok transports, remaining studio editor UX work, and final release-path verification. V1 uses raw HTTP integration examples instead of a JavaScript SDK, and it does not require host-specific deployment guides. Prompt folders, hosted collaboration, broader workflow features, Supabase Edge Function snippets, and Swift snippets remain outside the V1 target.
+The remaining V1 priorities are live direct-provider smoke verification, remaining studio editor UX work, and final release-path verification. V1 uses raw HTTP integration examples instead of a JavaScript SDK, and it does not require host-specific deployment guides. Prompt folders, hosted collaboration, broader workflow features, Supabase Edge Function snippets, and Swift snippets remain outside the V1 target.
