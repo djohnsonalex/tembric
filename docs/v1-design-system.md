@@ -426,15 +426,15 @@ Avoid chatty or celebratory language.
 
 ## Application shell
 
-V1 should use a practical 3-region shell:
+V1 should use a practical 2-region shell:
 
 ### 1. Left sidebar
 
 Purpose:
 
 - project switcher
-- prompt list
 - primary navigation
+- runtime and bundle status
 
 Characteristics:
 
@@ -456,30 +456,15 @@ Characteristics:
 
 - largest area
 - page title and toolbar at top
-- content split into sections or tabs
-
-### 3. Context rail
-
-Purpose:
-
-- publish state
-- version metadata
-- local runtime health
-- provider/model summary
-- endpoint snippets
-
-Characteristics:
-
-- optional on smaller screens
-- always useful, not decorative
+- content split into task-specific panes where useful
 
 ### Desktop behavior
 
 For desktop, default to:
 
 - left sidebar always visible
-- main editor centered with practical width
-- right rail visible on editor and runtime screens
+- main workspace uses practical split panes for prompt list, editor, and playground
+- release state appears in compact chips in headers and prompt rows
 
 ### Mobile and narrow widths
 
@@ -487,7 +472,7 @@ V1 is primarily a desktop-local tool, but the web UI should still function on sm
 
 On narrow viewports:
 
-- collapse right rail below main content
+- stack split panes below each other
 - allow sidebar to become a drawer
 - preserve editor usability before preserving multi-column layout
 
@@ -495,23 +480,20 @@ On narrow viewports:
 
 ## Core screen patterns
 
-### 1. Project home
+### 1. Welcome
 
 Purpose:
 
-- orient user quickly
-- show local project state
-- surface prompts
-- show runtime health
+- open the fastest path into a runnable project
+- create a new local project with minimal fields
+- open an existing project
 
 Should include:
 
-- project name
-- local path
-- prompt count
-- local runtime status
-- quick actions
-- prompt list
+- demo project action
+- new project form
+- open existing folder action
+- provider key status
 
 Tone:
 
@@ -524,10 +506,10 @@ This is the most important V1 screen.
 
 Suggested structure:
 
-- top header with prompt name, slug, published badge
-- tab row or segmented navigation
-- main left column for editing prompt content
-- right rail for version details and publish state
+- top header with prompt name and release status chip
+- left pane for prompt list
+- center pane for editing prompt content
+- right pane for playground variables and output
 
 Editor sections:
 
@@ -540,8 +522,8 @@ Editor sections:
 
 Primary action cluster:
 
-- `Save as new version`
-- `Publish`
+- `Save version`
+- `Save and publish`
 - `Run in playground`
 
 ### 3. Playground
@@ -747,20 +729,19 @@ The first implementation should likely define and reuse these primitives:
 
 These are not full mockups, but rough compositions to guide implementation.
 
-### Comp A: Project home
+### Comp A: Welcome
 
-Top bar:
+Header:
 
-- project name
-- local path
-- `Open folder`
-- `Start runtime`
+- local-first prompt studio positioning
+- direct path into demo, new project, or existing project
 
 Body:
 
-- left: prompt list
-- center: selected prompt summary or empty state
-- right: runtime health, published count, endpoint snippet
+- demo project card
+- new project card
+- open existing card
+- compact provider key strip
 
 ### Comp B: Prompt editor
 
@@ -768,44 +749,28 @@ Header:
 
 - prompt name
 - slug
-- `Published v2` badge
+- release status chip
 - actions on right
 
 Main content:
 
+- left prompt list
 - metadata card
+- model config row
 - system prompt editor
 - user template editor
 - variables schema editor
-- model config row
+- output schema disclosure
+- right playground pane with variables, endpoint, output, latency, and usage
 
-Right rail:
-
-- current published version
-- version history summary
-- local runtime status
-- endpoint example
-
-### Comp C: Playground
-
-Top:
-
-- prompt title
-- version selector
-- `Run` button
+### Comp C: Deploy
 
 Body:
 
-- left panel for variables
-- right panel for output
-
-Footer summary:
-
-- provider
-- model
-- input tokens
-- output tokens
-- latency
+- local runtime card
+- remote runtime card
+- bundle status chips
+- copyable endpoint snippets
 
 ---
 

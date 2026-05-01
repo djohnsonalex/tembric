@@ -48,8 +48,10 @@ export interface ProjectView {
 export interface StudioStatus {
   current_project_root: string | null;
   starter_project_root: string;
+  demo_project_root: string;
   default_projects_directory: string;
   runtime_url: string;
+  env_file_path: string;
 }
 
 export interface PromptDetail {
@@ -64,6 +66,7 @@ export interface RuntimeStatus {
   current_project_root: string | null;
   healthy: boolean;
   synced: boolean;
+  env_file_path: string;
   provider_keys: Array<{
     provider: string;
     env_var: string;

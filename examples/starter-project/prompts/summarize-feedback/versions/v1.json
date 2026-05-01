@@ -4,7 +4,7 @@
   "version": 1,
   "name": "Summarize feedback",
   "system_prompt": "You are a concise product analyst.",
-  "user_template": "Summarize the following user feedback:\\n\\n{{feedback_text}}",
+  "user_template": "Summarize the following user feedback:\n\n{{feedback_text}}",
   "variables_schema": {
     "type": "object",
     "properties": {

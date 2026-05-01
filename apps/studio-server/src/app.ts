@@ -15,7 +15,7 @@ import {
 } from "@tembric/project-spec";
 import Fastify, { type FastifyInstance } from "fastify";
 import { constants } from "node:fs";
-import { access, readdir } from "node:fs/promises";
+import { access, cp, mkdir, readdir } from "node:fs/promises";
 import * as path from "node:path";
 
 import {
@@ -41,6 +41,7 @@ interface RuntimeSyncResult {
 interface CreateProjectBody {
   parent_directory: string;
   project_name: string;
+  project_id?: string;
 }
 
 interface SavePromptVersionBody {
@@ -88,7 +89,8 @@ const createProjectBodySchema = {
   type: "object",
   properties: {
     parent_directory: { type: "string", minLength: 1 },
-    project_name: { type: "string", minLength: 1 }
+    project_name: { type: "string", minLength: 1 },
+    project_id: { type: "string", minLength: 1 }
   },
   required: ["parent_directory", "project_name"],
   additionalProperties: false
@@ -310,6 +312,55 @@ async function ensureProjectRootAvailable(projectRoot: string): Promise<void> {
   throw new Error(
     `Cannot create project at "${projectRoot}" because the folder already exists and is not empty.`
   );
+}
+
+async function resolveDemoProjectCopyPath(input: {
+  sourceProjectRoot: string;
+  defaultProjectsDirectory: string;
+}): Promise<string> {
+  const sourceProject = await loadProject(input.sourceProjectRoot);
+  const baseProjectRoot = path.resolve(
+    input.defaultProjectsDirectory,
+    sourceProject.config.project_id
+  );
+
+  if (!(await pathExists(baseProjectRoot))) {
+    return baseProjectRoot;
+  }
+
+  try {
+    await loadProject(baseProjectRoot);
+    return baseProjectRoot;
+  } catch {
+    for (let index = 2; index < 100; index += 1) {
+      const candidate = `${baseProjectRoot}-${index}`;
+
+      if (!(await pathExists(candidate))) {
+        return candidate;
+      }
+    }
+  }
+
+  throw new Error(`Could not find an available demo project folder near "${baseProjectRoot}".`);
+}
+
+async function copyDemoProjectIfNeeded(input: {
+  sourceProjectRoot: string;
+  defaultProjectsDirectory: string;
+}): Promise<string> {
+  const targetProjectRoot = await resolveDemoProjectCopyPath(input);
+
+  if (await pathExists(targetProjectRoot)) {
+    return targetProjectRoot;
+  }
+
+  await mkdir(input.defaultProjectsDirectory, { recursive: true });
+  await cp(input.sourceProjectRoot, targetProjectRoot, {
+    recursive: true,
+    errorOnExist: true
+  });
+
+  return targetProjectRoot;
 }
 
 interface RuntimeBundleSummaryView {
@@ -659,7 +710,9 @@ async function createReleaseStatusView(
 export interface CreateStudioServerAppOptions {
   runtimeBaseUrl?: string;
   starterProjectPath?: string;
+  demoProjectPath?: string;
   defaultProjectsDirectory?: string;
+  repoEnvPath?: string;
   state?: StudioServerState;
   fetchImplementation?: typeof fetch;
   directoryPickerImplementation?: StudioServerOptions["directoryPickerImplementation"];
@@ -671,7 +724,9 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
   const studioOptions: StudioServerOptions = {
     runtimeBaseUrl: options.runtimeBaseUrl ?? defaults.runtimeBaseUrl,
     starterProjectPath: options.starterProjectPath ?? defaults.starterProjectPath,
+    demoProjectPath: options.demoProjectPath ?? defaults.demoProjectPath,
     defaultProjectsDirectory: options.defaultProjectsDirectory ?? defaults.defaultProjectsDirectory,
+    repoEnvPath: options.repoEnvPath ?? defaults.repoEnvPath,
     state: options.state ?? defaults.state,
     fetchImplementation: options.fetchImplementation ?? defaults.fetchImplementation,
     directoryPickerImplementation:
@@ -688,8 +743,10 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
     return {
       current_project_root: currentProjectRoot ?? null,
       starter_project_root: studioOptions.starterProjectPath,
+      demo_project_root: studioOptions.demoProjectPath,
       default_projects_directory: studioOptions.defaultProjectsDirectory,
-      runtime_url: studioOptions.runtimeBaseUrl
+      runtime_url: studioOptions.runtimeBaseUrl,
+      env_file_path: studioOptions.repoEnvPath
     };
   });
 
@@ -731,6 +788,24 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
     }
   );
 
+  app.post(
+    "/api/projects/open-demo",
+    async (_request, reply) => {
+      const projectRoot = await copyDemoProjectIfNeeded({
+        sourceProjectRoot: studioOptions.demoProjectPath,
+        defaultProjectsDirectory: studioOptions.defaultProjectsDirectory
+      });
+      const project = await loadProject(projectRoot);
+      studioOptions.state.setCurrentProjectRoot(project.rootPath);
+      const runtimeSync = await syncRuntimeProject(project.rootPath, studioOptions);
+
+      return reply.send({
+        project: serializeProject(project),
+        runtime_sync: runtimeSync
+      });
+    }
+  );
+
   app.post<{ Body: CreateProjectBody }>(
     "/api/projects/create",
     {
@@ -750,7 +825,7 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
         });
       }
 
-      const projectId = slugifyProjectName(projectName);
+      const projectId = request.body.project_id?.trim() || slugifyProjectName(projectName);
 
       if (!projectId) {
         return reply.code(400).send({
@@ -1113,6 +1188,7 @@ export function createApp(options: CreateStudioServerAppOptions = {}): FastifyIn
       current_project_root: currentProjectRoot ?? null,
       healthy: false,
       synced: false,
+      env_file_path: studioOptions.repoEnvPath,
       provider_keys: createProviderKeyStatus(),
       error: null as string | null
     };

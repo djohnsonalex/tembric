@@ -71,9 +71,20 @@ export async function openProject(projectRoot: string): Promise<ProjectView> {
   return response.project;
 }
 
+export async function openDemoProject(): Promise<ProjectView> {
+  const response = await parseJson<{ project: ProjectView }>(
+    await fetch("/api/projects/open-demo", {
+      method: "POST"
+    })
+  );
+
+  return response.project;
+}
+
 export async function createProject(input: {
   parentDirectory: string;
   projectName: string;
+  projectId?: string | undefined;
 }): Promise<ProjectView> {
   const response = await parseJson<{ project: ProjectView }>(
     await fetch("/api/projects/create", {
@@ -83,7 +94,8 @@ export async function createProject(input: {
       },
       body: JSON.stringify({
         parent_directory: input.parentDirectory,
-        project_name: input.projectName
+        project_name: input.projectName,
+        ...(input.projectId?.trim() ? { project_id: input.projectId.trim() } : {})
       })
     })
   );

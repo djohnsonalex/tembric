@@ -7,7 +7,7 @@ import type {
   RuntimeStatus
 } from "../types";
 import { formatVersion, getEndpoint } from "./format";
-import { Badge, Button } from "./primitives";
+import { Badge, Button, CopyableLine, EmptyState } from "./primitives";
 import { ReleaseStateBadge } from "./release-state";
 
 function ReleasePromptTable({ releaseStatus }: { releaseStatus: ReleaseStatus | null }) {
@@ -161,15 +161,17 @@ export function RuntimeView({
   onDeploy: () => void;
   onCheckRemote: () => void;
 }) {
-  const deployedEndpoint = remoteRuntimeUrl && selectedSlug
-    ? getEndpoint(remoteRuntimeUrl, selectedSlug)
-    : "Set a deployed runtime URL and select a prompt to see the deployed endpoint.";
-  const fetchSnippet = `await fetch("${endpoint}", {
+  const localRuntimeUrl = runtimeStatus?.runtime_url ?? "http://127.0.0.1:3000";
+  const genericEndpoint = `${localRuntimeUrl.replace(/\/$/, "")}/v1/prompts/{slug}/run`;
+  const remoteEndpoint = remoteRuntimeUrl.trim()
+    ? `${remoteRuntimeUrl.replace(/\/$/, "")}/v1/prompts/{slug}/run`
+    : "Set a remote runtime URL to see the production endpoint.";
+  const fetchSnippet = `await fetch("${genericEndpoint}", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ variables: { input_text: "Hello" } })
 });`;
-  const deployedFetchSnippet = `await fetch("${deployedEndpoint}", {
+  const deployedFetchSnippet = `await fetch("${remoteEndpoint}", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ variables: { input_text: "Hello" } })
@@ -181,40 +183,69 @@ export function RuntimeView({
     ?? remoteDeployStatus?.bundle?.project_name
     ?? deployResult?.bundle.project_name
     ?? "Unknown";
+  const unpublishedCount = releaseStatus?.prompts.filter((prompt) => prompt.latest_is_unpublished).length ?? 0;
+  const pendingDeployCount = releaseStatus?.prompts.filter((prompt) => prompt.pending_deploy).length ?? 0;
+  const localStatusCopy = unpublishedCount > 0
+    ? `${unpublishedCount} prompt${unpublishedCount === 1 ? " has" : "s have"} unpublished saves.`
+    : releaseStatus?.prompts.length
+      ? "All prompts live locally."
+      : "Publish a prompt to serve it locally.";
+  const remoteBundleMatches = Boolean(
+    releaseStatus?.remote.bundle
+    && releaseStatus.remote.bundle.bundle_id === releaseStatus.local_bundle.bundle_id
+  );
+  const remoteBundleTone: "neutral" | "success" | "warning" = !remoteRuntimeUrl.trim()
+    ? "neutral"
+    : remoteBundleMatches
+      ? "success"
+      : "warning";
+  const remoteBundleLabel = !remoteRuntimeUrl.trim()
+    ? "Not configured"
+    : remoteBundleMatches
+      ? "Up to date"
+      : "Out of date";
 
   return (
     <section className="screen">
       <header className="page-header">
         <div>
-          <p className="eyebrow">Release & runtime</p>
-          <h1>Release control</h1>
-          <p>Compare saved versions, published local versions, and the deployed runtime before deploying.</p>
+          <p className="eyebrow">Deploy</p>
+          <h1>Runtime delivery</h1>
+          <p>Serve published versions locally, then deploy the same bundle to a Docker runtime.</p>
         </div>
         <Button onClick={onRefresh}>Refresh</Button>
       </header>
-      <ReleasePromptTable releaseStatus={releaseStatus} />
-      <RuntimePreflightNotices releaseStatus={releaseStatus} isDraftDirty={isDraftDirty} />
       <div className="grid two">
         <div className="panel">
-          <h2>Local runtime</h2>
-          <div className="kv"><span>Runtime URL</span><code>{runtimeStatus?.runtime_url ?? "Unknown"}</code></div>
-          <div className="kv"><span>Health</span>{runtimeStatus?.healthy ? <Badge tone="success">Healthy</Badge> : <Badge tone="warning">Unknown</Badge>}</div>
-          <div className="kv"><span>Project sync</span>{runtimeStatus?.synced ? <Badge tone="success">Synced</Badge> : <Badge tone="warning">Not synced</Badge>}</div>
-          <div className="kv"><span>Project</span><code>{project?.root_path ?? "No project open"}</code></div>
+          <div className="panel-heading">
+            <div>
+              <h2>Local runtime</h2>
+              <p className="muted">Your app can already call published prompts on localhost.</p>
+            </div>
+            <div className="button-row">
+              <Badge tone={runtimeStatus?.healthy ? "success" : "danger"}>{runtimeStatus?.healthy ? "Healthy" : "Down"}</Badge>
+              <Badge tone={runtimeStatus?.synced ? "success" : "warning"}>{runtimeStatus?.synced ? "Synced" : "Out of date"}</Badge>
+            </div>
+          </div>
+          <CopyableLine label="URL" value={localRuntimeUrl} />
+          <div className="kv"><span>Bundle</span><strong>{localStatusCopy}</strong></div>
+          <div className="kv"><span>Selected prompt</span><code>{selectedSlug ?? "None selected"}</code></div>
           {runtimeStatus?.error && <div className="notice warning">{runtimeStatus.error}</div>}
-        </div>
-        <div className="panel">
-          <h2>Local endpoint</h2>
-          <code className="code-block">{endpoint}</code>
           <h3>Generic fetch</h3>
           <pre>{fetchSnippet}</pre>
-          {!selectedSlug && <p className="muted small">Select a prompt to get a concrete endpoint.</p>}
+          <CopyableLine label="Selected endpoint" value={endpoint} />
         </div>
         <div className="panel">
-          <h2>Deploy to runtime</h2>
+          <div className="panel-heading">
+            <div>
+              <h2>Remote runtime (Docker)</h2>
+              <p className="muted">Works with Railway, Render, Fly, or any Docker host running tembric-runtime.</p>
+            </div>
+            <Badge tone={remoteBundleTone}>{remoteBundleLabel}</Badge>
+          </div>
           <div className="form-stack">
             <label>
-              Deployed runtime URL
+              URL
               <input
                 placeholder="https://your-runtime.example.com"
                 value={remoteRuntimeUrl}
@@ -243,7 +274,7 @@ export function RuntimeView({
               {deployCredentialStatus?.configured ? (
                 <Badge tone="success">Deploy token saved</Badge>
               ) : (
-                <Badge tone="warning">Deploy token not saved</Badge>
+                <Badge tone="neutral">Deploy token not saved</Badge>
               )}
               {deployCredentialStatus?.storage_kind === "session" && (
                 <span className="muted small">Secure storage is unavailable in this environment.</span>
@@ -253,18 +284,17 @@ export function RuntimeView({
               )}
             </div>
             <div className="button-row">
-              <Button variant="primary" disabled={!canDeploy} onClick={onDeploy}>Deploy to runtime</Button>
+              <Button variant="primary" disabled={!canDeploy} onClick={onDeploy}>Deploy bundle</Button>
               <Button disabled={!remoteRuntimeUrl.trim() || !hasDeployToken} onClick={onCheckRemote}>Check runtime</Button>
             </div>
             <p className="muted small">The deployed runtime URL is saved with the project. Deploy tokens are never saved in project files or runtime bundles.</p>
           </div>
-        </div>
-        <div className="panel">
-          <h2>Deployed runtime</h2>
-          <div className="kv"><span>Configured URL</span><code>{remoteRuntimeUrl.trim() || "Not set"}</code></div>
-          <div className="kv"><span>Runtime project</span><strong>{runtimeProjectName}</strong></div>
+          <div className="divider" />
+          <CopyableLine label="Endpoint" value={remoteEndpoint} />
+          <div className="kv"><span>Runtime project</span><strong>{remoteRuntimeUrl.trim() ? runtimeProjectName : "Not configured"}</strong></div>
           <div className="kv"><span>Last checked</span><span>{lastRuntimeCheckedAt ?? "Not checked this session"}</span></div>
           <div className="kv"><span>Last deployed</span><span>{lastRuntimeDeployedAt ?? "Not deployed this session"}</span></div>
+          <RuntimePreflightNotices releaseStatus={releaseStatus} isDraftDirty={isDraftDirty} />
           {activeDeployedBundle ? (
             <div className="deploy-summary">
               <div className="kv"><span>Project</span><strong>{activeDeployedBundle.project_name}</strong></div>
@@ -284,10 +314,7 @@ export function RuntimeView({
               <pre>{deployedFetchSnippet}</pre>
             </div>
           ) : (
-            <div className="empty-state">
-              <h3>No deployed bundle loaded</h3>
-              <p>Deploy or check a deployed runtime to see its active prompt bundle.</p>
-            </div>
+            <EmptyState message={remoteRuntimeUrl.trim() ? "Deploy or check the remote runtime to see its bundle status." : "Configure a remote runtime when you are ready to ship beyond localhost."} />
           )}
         </div>
       </div>

@@ -1,6 +1,6 @@
 import type { PlaygroundResult, PromptDraft } from "../types";
 import { formatJson } from "./format";
-import { Badge, Button } from "./primitives";
+import { Badge, Button, CopyableLine, EmptyState } from "./primitives";
 import {
   getSchemaPropertyNames,
   getSchemaPropertyType
@@ -27,11 +27,12 @@ function parseVariableInput(value: string, type: string): unknown {
   return value;
 }
 
-export function PlaygroundView({
+export function PlaygroundPane({
   draft,
   variablesText,
   variables,
   result,
+  endpoint,
   onVariablesTextChange,
   onVariableChange,
   onRun
@@ -40,6 +41,7 @@ export function PlaygroundView({
   variablesText: string;
   variables: Record<string, unknown>;
   result: PlaygroundResult | null;
+  endpoint: string;
   onVariablesTextChange: (value: string) => void;
   onVariableChange: (name: string, value: unknown) => void;
   onRun: () => void;
@@ -47,18 +49,15 @@ export function PlaygroundView({
   const properties = getSchemaPropertyNames(draft.variables_schema);
 
   return (
-    <section className="screen">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Playground</p>
-          <h1>{draft.name}</h1>
-          <p>Runs through the local runtime internal draft endpoint.</p>
+    <div className="playground-pane">
+      <div className="panel">
+        <div className="panel-heading compact">
+          <h2>Playground</h2>
+          <Button variant="primary" onClick={onRun}>Run</Button>
         </div>
-        <Button variant="primary" onClick={onRun}>Run prompt</Button>
-      </header>
-      <div className="grid two">
-        <div className="panel">
-          <h2>Variables</h2>
+        <div className="playground-stack">
+          <CopyableLine label="Local endpoint" value={endpoint} />
+          <h3>Variables</h3>
           {properties.length > 0 && (
             <div className="variable-list">
               {properties.map((property) => {
@@ -93,36 +92,33 @@ export function PlaygroundView({
           <h3>Raw variables JSON</h3>
           <textarea className="code-editor" value={variablesText} onChange={(event) => onVariablesTextChange(event.target.value)} />
         </div>
-        <div className="panel">
-          <h2>Output</h2>
-          {result ? (
-            <div className="result">
-              <div className="result-meta">
-                <Badge tone="neutral">{result.provider}</Badge>
-                <Badge tone="neutral">{result.model}</Badge>
-                <Badge tone="success">{result.latency_ms}ms</Badge>
-              </div>
-              <pre>{formatJson("json" in result.output ? result.output.json : result.output.text)}</pre>
-              <div className="usage">
-                <span>Input {formatUsageValue(result.usage.input_tokens)}</span>
-                <span>Output {formatUsageValue(result.usage.output_tokens)}</span>
-                <span>Total {formatUsageValue(result.usage.total_tokens)}</span>
-              </div>
-              {result.warnings?.length ? (
-                <div className="notice warning">{result.warnings.map((warning) => warning.message).join(" ")}</div>
-              ) : null}
-              {result.issues?.length ? (
-                <div className="notice warning">{result.issues.map((issue) => issue.message).join(" ")}</div>
-              ) : null}
-            </div>
-          ) : (
-            <div className="empty-state">
-              <h3>No run yet</h3>
-              <p>Enter variables and run the prompt to inspect normalized output.</p>
-            </div>
-          )}
-        </div>
       </div>
-    </section>
+      <div className="panel">
+        <h2>Output</h2>
+        {result ? (
+          <div className="result">
+            <div className="result-meta">
+              <Badge tone="neutral">{result.provider}</Badge>
+              <Badge tone="neutral">{result.model}</Badge>
+              <Badge tone="success">{result.latency_ms}ms</Badge>
+            </div>
+            <pre>{formatJson("json" in result.output ? result.output.json : result.output.text)}</pre>
+            <div className="usage">
+              <span>Input {formatUsageValue(result.usage.input_tokens)}</span>
+              <span>Output {formatUsageValue(result.usage.output_tokens)}</span>
+              <span>Total {formatUsageValue(result.usage.total_tokens)}</span>
+            </div>
+            {result.warnings?.length ? (
+              <div className="notice warning">{result.warnings.map((warning) => warning.message).join(" ")}</div>
+            ) : null}
+            {result.issues?.length ? (
+              <div className="notice warning">{result.issues.map((issue) => issue.message).join(" ")}</div>
+            ) : null}
+          </div>
+        ) : (
+          <EmptyState message="Enter variables and run the prompt to inspect normalized output." />
+        )}
+      </div>
+    </div>
   );
 }

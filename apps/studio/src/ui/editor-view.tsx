@@ -1,14 +1,12 @@
 import type {
   PromptDetail,
   PromptDraft,
-  PromptSummary,
   PromptVersion,
   ProviderName,
   ReleasePromptState
 } from "../types";
 import { formatVersion } from "./format";
-import { Badge, Button } from "./primitives";
-import { ReleaseStateBadge } from "./release-state";
+import { Badge, CopyableLine } from "./primitives";
 import { VariableBuilder } from "./variable-builder";
 
 export type ModelConfigPatch = Omit<Partial<PromptDraft["model_config"]>, "temperature" | "max_tokens"> & {
@@ -63,99 +61,71 @@ export function applyModelConfigPatch(
   return next;
 }
 
-export function EditorView({
+export function EditorPane({
   draft,
   prompt,
-  selectedPromptSummary,
   selectedReleaseState,
   schemaText,
   outputSchemaText,
   templateVariables,
   hasUnsupportedTemperature,
+  envFilePath,
+  providerKeyConfigured,
+  outputSchemaExpanded,
   onDraftChange,
   onVariablesSchemaChange,
   onSchemaTextChange,
   onOutputSchemaTextChange,
   onModelConfigChange,
-  onSave,
-  onSaveAndPublish,
-  onRun,
-  onLoadVersion
+  onOutputSchemaExpandedChange,
+  onLoadVersion,
+  onPublish
 }: {
   draft: PromptDraft;
   prompt: PromptDetail | null;
-  selectedPromptSummary: PromptSummary | undefined;
   selectedReleaseState: ReleasePromptState | undefined;
   schemaText: string;
   outputSchemaText: string;
   templateVariables: string[];
   hasUnsupportedTemperature: boolean;
+  envFilePath: string | undefined;
+  providerKeyConfigured: boolean | undefined;
+  outputSchemaExpanded: boolean;
   onDraftChange: (draft: PromptDraft) => void;
   onVariablesSchemaChange: (schema: Record<string, unknown>) => void;
   onSchemaTextChange: (value: string) => void;
   onOutputSchemaTextChange: (value: string) => void;
   onModelConfigChange: (patch: ModelConfigPatch) => void;
-  onSave: () => void;
-  onSaveAndPublish: () => void;
-  onRun: () => void;
+  onOutputSchemaExpandedChange: (expanded: boolean) => void;
   onLoadVersion: (version: PromptVersion) => void;
+  onPublish: (version: number) => void;
 }) {
   const provider = draft.model_config.target.provider;
+  const providerEnvVar = {
+    openai: "OPENAI_API_KEY",
+    anthropic: "ANTHROPIC_API_KEY",
+    google: "GOOGLE_API_KEY",
+    xai: "XAI_API_KEY"
+  } satisfies Record<ProviderName, string>;
 
   return (
-    <section className="screen">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">Prompt editor</p>
-          <h1>{draft.name}</h1>
-          <p>Save immutable versions, then publish the version your app should call.</p>
+    <div className="editor-stack">
+      <div className="panel">
+        <h2>Metadata</h2>
+        <div className="form-grid">
+          <label>
+            Name
+            <input value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} />
+          </label>
+          <label>
+            Slug
+            <input value={draft.slug} onChange={(event) => onDraftChange({ ...draft, slug: event.target.value })} />
+          </label>
         </div>
-        <div className="button-row">
-          <Button onClick={onRun}>Run in playground</Button>
-          <Button onClick={onSave}>Save version</Button>
-          <Button variant="primary" onClick={onSaveAndPublish}>Save and publish</Button>
-        </div>
-      </header>
-      <div className="grid editor-grid">
-        <div className="editor-stack">
-          <div className="panel">
-            <h2>Metadata</h2>
-            <div className="form-grid">
-              <label>
-                Name
-                <input value={draft.name} onChange={(event) => onDraftChange({ ...draft, name: event.target.value })} />
-              </label>
-              <label>
-                Slug
-                <input value={draft.slug} onChange={(event) => onDraftChange({ ...draft, slug: event.target.value })} />
-              </label>
-            </div>
-          </div>
-          <div className="panel">
-            <h2>System prompt</h2>
-            <textarea className="prompt-editor" value={draft.system_prompt} onChange={(event) => onDraftChange({ ...draft, system_prompt: event.target.value })} />
-          </div>
-          <div className="panel">
-            <h2>User template</h2>
-            <textarea className="prompt-editor tall" value={draft.user_template} onChange={(event) => onDraftChange({ ...draft, user_template: event.target.value })} />
-          </div>
-          <div className="panel">
-            <VariableBuilder
-              schema={draft.variables_schema}
-              schemaText={schemaText}
-              templateVariables={templateVariables}
-              onSchemaChange={onVariablesSchemaChange}
-              onSchemaTextChange={onSchemaTextChange}
-            />
-          </div>
-          <div className="panel">
-            <h2>Output schema</h2>
-            <p className="muted small">Leave blank for text output.</p>
-            <textarea className="code-editor" value={outputSchemaText} onChange={(event) => onOutputSchemaTextChange(event.target.value)} />
-          </div>
-        </div>
-        <div className="panel sticky-panel">
-          <h2>Model</h2>
+      </div>
+      <div className="panel">
+        <h2>Model</h2>
+        <div className="form-grid">
           <label>
             Provider
             <select
@@ -190,6 +160,15 @@ export function EditorView({
               ))}
             </datalist>
           </label>
+        </div>
+        {providerKeyConfigured === false && (
+          <div className="notice warning provider-key-note">
+            <span>{providerEnvVar[provider]} is not set. Add it to `.env` at the repo root and restart the runtime.</span>
+            {envFilePath && <CopyableLine label=".env path" value={envFilePath} />}
+            <CopyableLine label="Env var" value={providerEnvVar[provider]} />
+          </div>
+        )}
+        <div className="form-grid model-params-grid">
           <label>
             Temperature
             <input
@@ -228,34 +207,62 @@ export function EditorView({
               }}
             />
           </label>
-          <div className="divider" />
-          <h2>Release</h2>
-          {selectedReleaseState ? (
-            <div className="release-mini">
-              <div className="mini-kv"><span>Latest saved</span><strong>{formatVersion(selectedReleaseState.latest_version)}</strong></div>
-              <div className="mini-kv"><span>Published locally</span><strong>{formatVersion(selectedReleaseState.local_published_version)}</strong></div>
-              <div className="mini-kv"><span>Deployed runtime</span><strong>{formatVersion(selectedReleaseState.remote_active_version)}</strong></div>
-              <ReleaseStateBadge state={selectedReleaseState.state} />
-            </div>
-          ) : (
-            <p className="muted small">Save the first version to create release state.</p>
-          )}
-          <div className="divider" />
-          <h2>Versions</h2>
-          {prompt?.versions.map((version) => (
-            <button className="version-row" key={version.id} onClick={() => onLoadVersion(version)}>
-              <strong>v{version.version}</strong>
-              <span className="version-badges">
-                {version.version === prompt.published_version && <Badge tone="success">Published locally</Badge>}
-                {selectedReleaseState?.remote_active_version === version.version && <Badge tone="neutral">Deployed runtime</Badge>}
-              </span>
-            </button>
-          )) ?? <p className="muted small">Save the first version to publish this prompt.</p>}
-          {selectedPromptSummary && (
-            <p className="muted small">Latest saved version: v{selectedPromptSummary.latest_version}</p>
-          )}
         </div>
       </div>
-    </section>
+      <div className="panel">
+        <h2>System prompt</h2>
+        <textarea className="prompt-editor" value={draft.system_prompt} onChange={(event) => onDraftChange({ ...draft, system_prompt: event.target.value })} />
+      </div>
+      <div className="panel">
+        <h2>User template</h2>
+        <textarea className="prompt-editor tall" value={draft.user_template} onChange={(event) => onDraftChange({ ...draft, user_template: event.target.value })} />
+      </div>
+      <div className="panel">
+        <VariableBuilder
+          schema={draft.variables_schema}
+          schemaText={schemaText}
+          templateVariables={templateVariables}
+          onSchemaChange={onVariablesSchemaChange}
+          onSchemaTextChange={onSchemaTextChange}
+        />
+      </div>
+      <details
+        className="panel output-schema-panel"
+        open={outputSchemaExpanded}
+        onToggle={(event) => onOutputSchemaExpandedChange(event.currentTarget.open)}
+      >
+        <summary>
+          <span>
+            <strong>Output schema</strong>
+            <small>Leave blank for text output.</small>
+          </span>
+        </summary>
+        <textarea className="code-editor" value={outputSchemaText} onChange={(event) => onOutputSchemaTextChange(event.target.value)} />
+      </details>
+      <div className="panel">
+        <div className="panel-heading compact">
+          <h2>Versions</h2>
+          {selectedReleaseState && <Badge tone="neutral">Latest {formatVersion(selectedReleaseState.latest_version)}</Badge>}
+        </div>
+        {prompt?.versions.map((version) => (
+          <div className="version-row" key={version.id}>
+            <button className="version-load-button" onClick={() => onLoadVersion(version)}>
+              <strong>v{version.version}</strong>
+              <span className="version-badges">
+                {version.version === prompt.published_version && <Badge tone="success">Live (local)</Badge>}
+                {selectedReleaseState?.remote_active_version === version.version && <Badge tone="neutral">Deployed</Badge>}
+              </span>
+            </button>
+            <span className="button-row">
+              {version.version !== prompt.published_version && (
+                <button className="button button-secondary" onClick={() => onPublish(version.version)}>
+                  {version.version < prompt.published_version ? "Roll back" : "Publish"}
+                </button>
+              )}
+            </span>
+          </div>
+        )) ?? <p className="muted small">Save the first version to publish this prompt.</p>}
+      </div>
+    </div>
   );
 }

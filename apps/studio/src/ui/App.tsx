@@ -15,6 +15,7 @@ import {
   getPrompt,
   getRuntimeStatus,
   getStatus,
+  openDemoProject,
   openProject,
   pickFolder,
   publishPromptVersion,
@@ -38,17 +39,16 @@ import type {
   RuntimeStatus,
   StudioStatus
 } from "../types";
-import { ContextRail } from "./context-rail";
 import { formatJson, formatVersion, getEndpoint } from "./format";
 import {
   applyModelConfigPatch,
-  EditorView,
+  EditorPane,
   isGpt5TemperatureUnsupported,
   type ModelConfigPatch
 } from "./editor-view";
-import { PlaygroundView } from "./playground-view";
-import { Badge, Button, StatusStrip } from "./primitives";
-import { ReleaseStateBadge } from "./release-state";
+import { PlaygroundPane } from "./playground-view";
+import { Badge, Button, EmptyState, StatusStrip } from "./primitives";
+import { ReleaseStateBadge, ReleaseStatusChip } from "./release-state";
 import { RuntimeView } from "./runtime-view";
 import {
   createVariablesFromSchema,
@@ -56,7 +56,7 @@ import {
   parseJsonObject
 } from "./variable-schema";
 
-type View = "home" | "project" | "editor" | "playground" | "versions" | "runtime" | "settings";
+type View = "welcome" | "prompts" | "deploy" | "settings";
 
 const defaultVariablesSchema = {
   type: "object",
@@ -147,6 +147,13 @@ interface DeployTargetLocalState {
   bundle: RuntimeBundleSummary | null;
 }
 
+interface RecentProject {
+  name: string;
+  root_path: string;
+}
+
+const recentProjectsStorageKey = "tembric:recent-projects";
+
 function getDeployTargetLocalStateKey(projectId: string, remoteRuntimeUrl: string): string {
   return `tembric:deploy-target:${projectId}:${normalizeRuntimeUrl(remoteRuntimeUrl)}`;
 }
@@ -203,6 +210,46 @@ function localStateToRemoteDeployStatus(state: DeployTargetLocalState): RemoteDe
   };
 }
 
+function readRecentProjects(): RecentProject[] {
+  try {
+    const raw = window.localStorage.getItem(recentProjectsStorageKey);
+    const parsed = raw ? JSON.parse(raw) as unknown : null;
+
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    return parsed
+      .filter((item): item is RecentProject => (
+        typeof item === "object"
+        && item !== null
+        && "name" in item
+        && "root_path" in item
+        && typeof item.name === "string"
+        && typeof item.root_path === "string"
+      ))
+      .slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentProjects(project: ProjectView) {
+  try {
+    const nextProjects = [
+      {
+        name: project.config.project_name,
+        root_path: project.root_path
+      },
+      ...readRecentProjects().filter((recent) => recent.root_path !== project.root_path)
+    ].slice(0, 5);
+
+    window.localStorage.setItem(recentProjectsStorageKey, JSON.stringify(nextProjects));
+  } catch {
+    // Recent projects are UI convenience only.
+  }
+}
+
 function getDraftSnapshotKey(input: {
   draft: PromptDraft;
   schemaText: string;
@@ -212,9 +259,10 @@ function getDraftSnapshotKey(input: {
 }
 
 export function App() {
-  const [view, setView] = useState<View>("home");
+  const [view, setView] = useState<View>("welcome");
   const [status, setStatus] = useState<StudioStatus | null>(null);
   const [project, setProject] = useState<ProjectView | null>(null);
+  const [recentProjects, setRecentProjects] = useState<RecentProject[]>(() => readRecentProjects());
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [remoteRuntimeUrl, setRemoteRuntimeUrl] = useState("");
   const [deployToken, setDeployToken] = useState("");
@@ -238,6 +286,7 @@ export function App() {
   const [playgroundVariables, setPlaygroundVariables] = useState<Record<string, unknown>>({});
   const [playgroundVariablesText, setPlaygroundVariablesText] = useState("{}");
   const [playgroundResult, setPlaygroundResult] = useState<PlaygroundResult | null>(null);
+  const [outputSchemaExpandedByPrompt, setOutputSchemaExpandedByPrompt] = useState<Record<string, boolean>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -245,6 +294,12 @@ export function App() {
   useEffect(() => {
     void refreshInitialState();
   }, []);
+
+  useEffect(() => {
+    if (!project && view !== "welcome") {
+      setView("welcome");
+    }
+  }, [project, view]);
 
   useEffect(() => {
     if (!selectedSlug || selectedSlug === "__new__") {
@@ -305,10 +360,21 @@ export function App() {
     () => releaseStatus?.prompts.find((state) => state.slug === (selectedSlug === "__new__" ? draft.slug : selectedSlug ?? draft.slug)),
     [releaseStatus, selectedSlug, draft.slug]
   );
+  const releaseStateBySlug = useMemo(
+    () => new Map((releaseStatus?.prompts ?? []).map((state) => [state.slug, state])),
+    [releaseStatus]
+  );
+  const showRemoteState = Boolean((project?.config.remote_runtime_url ?? remoteRuntimeUrl).trim());
   const endpoint = getEndpoint(
     runtimeStatus?.runtime_url ?? status?.runtime_url,
     project ? draft.slug : undefined
   );
+  const selectedProviderKey = runtimeStatus?.provider_keys.find(
+    (key) => key.provider === draft.model_config.target.provider
+  );
+  const outputSchemaPromptKey = `${project?.config.project_id ?? "no-project"}:${selectedSlug ?? draft.slug}`;
+  const outputSchemaExpanded = outputSchemaExpandedByPrompt[outputSchemaPromptKey]
+    ?? Boolean(outputSchemaText.trim());
   const hasUnsupportedTemperature = isGpt5TemperatureUnsupported(draft)
     && typeof draft.model_config.temperature === "number";
   const templateVariables = useMemo(
@@ -447,7 +513,7 @@ export function App() {
 
   function selectPrompt(slug: string) {
     if (slug === selectedSlug) {
-      setView("editor");
+      setView("prompts");
       return;
     }
 
@@ -456,7 +522,7 @@ export function App() {
     }
 
     setSelectedSlug(slug);
-    setView("editor");
+    setView("prompts");
   }
 
   async function refreshInitialState() {
@@ -473,8 +539,10 @@ export function App() {
 
       if (nextProject) {
         setProject(nextProject);
+        writeRecentProjects(nextProject);
+        setRecentProjects(readRecentProjects());
         setSelectedSlug(nextProject.prompts[0]?.slug ?? null);
-        setView(nextProject.prompts.length > 0 ? "editor" : "project");
+        setView("prompts");
       }
     }
 
@@ -577,13 +645,32 @@ export function App() {
 
     if (nextProject) {
       setProject(nextProject);
+      writeRecentProjects(nextProject);
+      setRecentProjects(readRecentProjects());
       setSelectedSlug(nextProject.prompts[0]?.slug ?? null);
-      setView(nextProject.prompts.length > 0 ? "editor" : "project");
+      setView("prompts");
       await refreshRuntimeStatus();
     }
   }
 
-  async function handleCreateProject(input: { parentDirectory: string; projectName: string }) {
+  async function handleOpenDemoProject() {
+    if (!confirmDiscardDraftChanges()) {
+      return;
+    }
+
+    const nextProject = await runAction(() => openDemoProject(), "Demo project opened");
+
+    if (nextProject) {
+      setProject(nextProject);
+      writeRecentProjects(nextProject);
+      setRecentProjects(readRecentProjects());
+      setSelectedSlug(nextProject.prompts[0]?.slug ?? null);
+      setView("prompts");
+      await refreshRuntimeStatus();
+    }
+  }
+
+  async function handleCreateProject(input: { parentDirectory: string; projectName: string; projectId?: string }) {
     if (!confirmDiscardDraftChanges()) {
       return;
     }
@@ -592,8 +679,10 @@ export function App() {
 
     if (nextProject) {
       setProject(nextProject);
+      writeRecentProjects(nextProject);
+      setRecentProjects(readRecentProjects());
       setSelectedSlug(null);
-      setView("project");
+      setView("prompts");
       await refreshRuntimeStatus();
     }
   }
@@ -615,7 +704,7 @@ export function App() {
     setSelectedSlug("__new__");
     setPrompt(null);
     setDraftEditorState(nextDraft);
-    setView("editor");
+    setView("prompts");
   }
 
   function buildDraftForSubmit(): PromptDraft {
@@ -686,7 +775,7 @@ export function App() {
     }
 
     seedDraftFromVersion(version);
-    setView("editor");
+    setView("prompts");
   }
 
   async function handleRunPlayground() {
@@ -803,6 +892,8 @@ export function App() {
     }));
   }
 
+  const activeView: View = project ? (view === "welcome" ? "prompts" : view) : "welcome";
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -813,79 +904,72 @@ export function App() {
             <span>Local prompt studio</span>
           </div>
         </div>
+        <ProjectSwitcher
+          status={status}
+          project={project}
+          recentProjects={recentProjects}
+          onOpenProject={handleOpenProject}
+          onCreateProject={handleCreateProject}
+          onPickFolder={handlePickFolder}
+        />
         <nav className="nav-group">
-          <button className={view === "home" ? "nav-item active" : "nav-item"} onClick={() => setView("home")}>Project home</button>
-          <button className={view === "project" ? "nav-item active" : "nav-item"} onClick={() => setView("project")}>Workspace</button>
-          <button className={view === "runtime" ? "nav-item active" : "nav-item"} onClick={() => { setView("runtime"); void refreshRuntimeStatus(); }}>Release & runtime</button>
-          <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => { setView("settings"); void refreshRuntimeStatus(); }}>Settings</button>
+          <button className={activeView === "prompts" ? "nav-item active" : "nav-item"} disabled={!project} onClick={() => setView("prompts")}>Prompts</button>
+          <button className={activeView === "deploy" ? "nav-item active" : "nav-item"} disabled={!project} onClick={() => { setView("deploy"); void refreshRuntimeStatus(); }}>Deploy</button>
+          <button className={activeView === "settings" ? "nav-item active" : "nav-item"} disabled={!project} onClick={() => { setView("settings"); void refreshRuntimeStatus(); }}>Settings</button>
         </nav>
-        <div className="sidebar-section">
-          <div className="section-row">
-            <span className="section-title">Prompts</span>
-            <button className="icon-button" onClick={startNewPrompt} disabled={!project}>+</button>
-          </div>
-          {project?.prompts.length ? (
-            project.prompts.map((summary) => (
-              <button
-                key={summary.slug}
-                className={summary.slug === selectedSlug ? "prompt-row active" : "prompt-row"}
-                onClick={() => selectPrompt(summary.slug)}
-              >
-                <span>{summary.name}</span>
-                <small>{summary.slug}</small>
-              </button>
-            ))
-          ) : (
-            <p className="muted small">{project ? "No prompts yet." : "Create or open a project first."}</p>
-          )}
+        <div className="sidebar-footer">
+          <Badge tone={runtimeStatus?.healthy ? "success" : "danger"}>{runtimeStatus?.healthy ? "Healthy" : "Down"}</Badge>
+          <Badge tone={runtimeStatus?.synced ? "success" : "warning"}>{runtimeStatus?.synced ? "Synced" : "Out of date"}</Badge>
         </div>
       </aside>
 
       <main className="workspace">
         <StatusStrip message={message} error={error} busy={isBusy} />
-        {view === "home" && (
-          <HomeView
+        {activeView === "welcome" && (
+          <WelcomeView
             status={status}
+            runtimeStatus={runtimeStatus}
+            onOpenDemoProject={() => void handleOpenDemoProject()}
             onOpenProject={handleOpenProject}
             onCreateProject={handleCreateProject}
             onPickFolder={handlePickFolder}
           />
         )}
-        {view === "project" && (
-          <ProjectViewScreen
+        {project && activeView === "prompts" && (
+          <PromptsView
             project={project}
-            runtimeStatus={runtimeStatus}
-            onNewPrompt={startNewPrompt}
-            onSelectPrompt={(summary) => selectPrompt(summary.slug)}
-          />
-        )}
-        {view === "editor" && (
-          <EditorView
             draft={draft}
             prompt={prompt}
-            selectedPromptSummary={selectedPromptSummary}
+            selectedSlug={selectedSlug}
+            releaseStateBySlug={releaseStateBySlug}
             selectedReleaseState={selectedReleaseState}
             schemaText={schemaText}
             outputSchemaText={outputSchemaText}
             templateVariables={templateVariables}
             hasUnsupportedTemperature={hasUnsupportedTemperature}
+            envFilePath={runtimeStatus?.env_file_path ?? status?.env_file_path}
+            providerKeyConfigured={selectedProviderKey?.configured}
+            outputSchemaExpanded={outputSchemaExpanded}
+            playgroundVariablesText={playgroundVariablesText}
+            playgroundVariables={playgroundVariables}
+            playgroundResult={playgroundResult}
+            endpoint={endpoint}
+            showRemoteState={showRemoteState}
             onDraftChange={setDraft}
             onVariablesSchemaChange={handleVariablesSchemaChange}
             onSchemaTextChange={handleSchemaTextChange}
             onOutputSchemaTextChange={setOutputSchemaText}
             onModelConfigChange={updateModelConfig}
+            onOutputSchemaExpandedChange={(expanded) => setOutputSchemaExpandedByPrompt((current) => ({
+              ...current,
+              [outputSchemaPromptKey]: expanded
+            }))}
             onSave={() => void handleSaveVersion(false)}
             onSaveAndPublish={() => void handleSaveVersion(true)}
-            onRun={() => setView("playground")}
+            onRun={() => void handleRunPlayground()}
             onLoadVersion={handleLoadVersion}
-          />
-        )}
-        {view === "playground" && (
-          <PlaygroundView
-            draft={draft}
-            variablesText={playgroundVariablesText}
-            variables={playgroundVariables}
-            result={playgroundResult}
+            onNewPrompt={startNewPrompt}
+            onSelectPrompt={(summary) => selectPrompt(summary.slug)}
             onVariablesTextChange={setPlaygroundVariablesText}
             onVariableChange={(name, value) => {
               const nextVariables = {
@@ -895,18 +979,10 @@ export function App() {
               setPlaygroundVariables(nextVariables);
               setPlaygroundVariablesText(formatJson(nextVariables));
             }}
-            onRun={() => void handleRunPlayground()}
+            onPublish={(version) => void handlePublish(version)}
           />
         )}
-        {view === "versions" && (
-          <VersionsView
-            prompt={prompt}
-            releaseState={selectedReleaseState}
-            onLoadVersion={handleLoadVersion}
-            onPublish={(version) => void handlePublish(version.version)}
-          />
-        )}
-        {view === "runtime" && (
+        {project && activeView === "deploy" && (
           <RuntimeView
             project={project}
             runtimeStatus={runtimeStatus}
@@ -935,49 +1011,36 @@ export function App() {
             onCheckRemote={() => void handleCheckRemoteDeployStatus()}
           />
         )}
-        {view === "settings" && (
+        {project && activeView === "settings" && (
           <SettingsView
             project={project}
             runtimeStatus={runtimeStatus}
+            status={status}
             onRefresh={() => void refreshRuntimeStatus()}
           />
         )}
       </main>
-
-      <ContextRail
-        project={project}
-        draft={draft}
-        prompt={prompt}
-        selectedReleaseState={selectedReleaseState}
-        endpoint={endpoint}
-        runtimeStatus={runtimeStatus}
-        status={status}
-        isDraftDirty={isDraftDirty}
-        onShowVersions={() => setView("versions")}
-        onShowPlayground={() => setView("playground")}
-      />
     </div>
   );
 }
 
-function HomeView({
+function ProjectSwitcher({
   status,
+  project,
+  recentProjects,
   onOpenProject,
   onCreateProject,
   onPickFolder
 }: {
   status: StudioStatus | null;
+  project: ProjectView | null;
+  recentProjects: RecentProject[];
   onOpenProject: (projectRoot: string) => void;
-  onCreateProject: (input: { parentDirectory: string; projectName: string }) => void;
+  onCreateProject: (input: { parentDirectory: string; projectName: string; projectId?: string }) => void;
   onPickFolder: (input: { title: string; initialPath?: string | undefined }) => Promise<string | null>;
 }) {
-  const [openPath, setOpenPath] = useState("");
+  const [projectName, setProjectName] = useState("New prompt project");
   const [parentDirectory, setParentDirectory] = useState("");
-  const [projectName, setProjectName] = useState("My Prompt Project");
-  const projectId = slugifyProjectName(projectName);
-  const projectRootPreview = parentDirectory && projectId
-    ? joinDisplayPath(parentDirectory, projectId)
-    : "Choose a folder to preview the project location.";
 
   useEffect(() => {
     if (status?.default_projects_directory && !parentDirectory) {
@@ -986,64 +1049,343 @@ function HomeView({
   }, [parentDirectory, status?.default_projects_directory]);
 
   return (
-    <section className="screen">
+    <details className="project-switcher">
+      <summary>
+        <span className="label">Project</span>
+        <strong>{project?.config.project_name ?? "Choose project"}</strong>
+      </summary>
+      <div className="project-switcher-menu">
+        {recentProjects.length > 0 && (
+          <div className="switcher-section">
+            <span className="section-title">Recent</span>
+            {recentProjects.map((recent) => (
+              <button className="switcher-row" key={recent.root_path} onClick={() => onOpenProject(recent.root_path)}>
+                <span>{recent.name}</span>
+                <code>{recent.root_path}</code>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="switcher-section">
+          <span className="section-title">Open</span>
+          <Button
+            onClick={async () => {
+              const selectedPath = await onPickFolder({
+                title: "Choose an existing Tembric project",
+                initialPath: project?.root_path ?? status?.default_projects_directory
+              });
+
+              if (selectedPath) {
+                onOpenProject(selectedPath);
+              }
+            }}
+          >
+            Open existing
+          </Button>
+        </div>
+        <div className="switcher-section">
+          <span className="section-title">Create</span>
+          <label>
+            Name
+            <input value={projectName} onChange={(event) => setProjectName(event.target.value)} />
+          </label>
+          <Button
+            variant="primary"
+            disabled={!parentDirectory || !slugifyProjectName(projectName)}
+            onClick={() => onCreateProject({ parentDirectory, projectName })}
+          >
+            New project
+          </Button>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function ProviderKeysStrip({
+  keys,
+  envFilePath
+}: {
+  keys: RuntimeStatus["provider_keys"];
+  envFilePath: string | undefined;
+}) {
+  return (
+    <div className="panel provider-strip">
+      <div className="panel-heading compact">
+        <h2>Provider keys</h2>
+        {envFilePath && <code>{envFilePath}</code>}
+      </div>
+      <div className="provider-key-grid">
+        {keys.map((key) => (
+          <div className="provider-key-row" key={key.env_var}>
+            <span>{key.provider}</span>
+            <code>{key.env_var}</code>
+            {key.configured ? <Badge tone="success">Configured</Badge> : <Badge tone="warning">Missing</Badge>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PromptsView({
+  project,
+  draft,
+  prompt,
+  selectedSlug,
+  releaseStateBySlug,
+  selectedReleaseState,
+  schemaText,
+  outputSchemaText,
+  templateVariables,
+  hasUnsupportedTemperature,
+  envFilePath,
+  providerKeyConfigured,
+  outputSchemaExpanded,
+  playgroundVariablesText,
+  playgroundVariables,
+  playgroundResult,
+  endpoint,
+  showRemoteState,
+  onDraftChange,
+  onVariablesSchemaChange,
+  onSchemaTextChange,
+  onOutputSchemaTextChange,
+  onModelConfigChange,
+  onOutputSchemaExpandedChange,
+  onSave,
+  onSaveAndPublish,
+  onRun,
+  onLoadVersion,
+  onNewPrompt,
+  onSelectPrompt,
+  onVariablesTextChange,
+  onVariableChange,
+  onPublish
+}: {
+  project: ProjectView;
+  draft: PromptDraft;
+  prompt: PromptDetail | null;
+  selectedSlug: string | null;
+  releaseStateBySlug: Map<string, ReleasePromptState>;
+  selectedReleaseState: ReleasePromptState | undefined;
+  schemaText: string;
+  outputSchemaText: string;
+  templateVariables: string[];
+  hasUnsupportedTemperature: boolean;
+  envFilePath: string | undefined;
+  providerKeyConfigured: boolean | undefined;
+  outputSchemaExpanded: boolean;
+  playgroundVariablesText: string;
+  playgroundVariables: Record<string, unknown>;
+  playgroundResult: PlaygroundResult | null;
+  endpoint: string;
+  showRemoteState: boolean;
+  onDraftChange: (draft: PromptDraft) => void;
+  onVariablesSchemaChange: (schema: Record<string, unknown>) => void;
+  onSchemaTextChange: (value: string) => void;
+  onOutputSchemaTextChange: (value: string) => void;
+  onModelConfigChange: (patch: ModelConfigPatch) => void;
+  onOutputSchemaExpandedChange: (expanded: boolean) => void;
+  onSave: () => void;
+  onSaveAndPublish: () => void;
+  onRun: () => void;
+  onLoadVersion: (version: PromptVersion) => void;
+  onNewPrompt: () => void;
+  onSelectPrompt: (prompt: PromptSummary) => void;
+  onVariablesTextChange: (value: string) => void;
+  onVariableChange: (name: string, value: unknown) => void;
+  onPublish: (version: number) => void;
+}) {
+  const canEdit = selectedSlug === "__new__" || Boolean(selectedSlug);
+
+  return (
+    <section className="screen prompts-screen">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Prompts</p>
+          <div className="title-row">
+            <h1>{canEdit ? draft.name : project.config.project_name}</h1>
+            {canEdit && <ReleaseStatusChip state={selectedReleaseState} showRemote={showRemoteState} />}
+          </div>
+        </div>
+        {canEdit && (
+          <div className="button-row">
+            <Button onClick={onRun}>Run in playground</Button>
+            <Button onClick={onSave}>Save version</Button>
+            <Button variant="primary" onClick={onSaveAndPublish}>Save and publish</Button>
+          </div>
+        )}
+      </header>
+      <div className="prompts-layout">
+        <aside className="prompt-list-pane panel">
+          <div className="panel-heading compact">
+            <h2>Prompts</h2>
+          </div>
+          <div className="prompt-list">
+            {project.prompts.map((summary) => (
+              <button
+                key={summary.slug}
+                className={summary.slug === selectedSlug ? "prompt-row active" : "prompt-row"}
+                onClick={() => onSelectPrompt(summary)}
+              >
+                <span>{summary.name}</span>
+                <small>{summary.slug}</small>
+                <ReleaseStatusChip state={releaseStateBySlug.get(summary.slug)} showRemote={showRemoteState} />
+              </button>
+            ))}
+          </div>
+          <Button className="new-prompt-button" onClick={onNewPrompt}>+ New prompt</Button>
+        </aside>
+        {canEdit ? (
+          <>
+            <EditorPane
+              draft={draft}
+              prompt={prompt}
+              selectedReleaseState={selectedReleaseState}
+              schemaText={schemaText}
+              outputSchemaText={outputSchemaText}
+              templateVariables={templateVariables}
+              hasUnsupportedTemperature={hasUnsupportedTemperature}
+              envFilePath={envFilePath}
+              providerKeyConfigured={providerKeyConfigured}
+              outputSchemaExpanded={outputSchemaExpanded}
+              onDraftChange={onDraftChange}
+              onVariablesSchemaChange={onVariablesSchemaChange}
+              onSchemaTextChange={onSchemaTextChange}
+              onOutputSchemaTextChange={onOutputSchemaTextChange}
+              onModelConfigChange={onModelConfigChange}
+              onOutputSchemaExpandedChange={onOutputSchemaExpandedChange}
+              onLoadVersion={onLoadVersion}
+              onPublish={onPublish}
+            />
+            <PlaygroundPane
+              draft={draft}
+              variablesText={playgroundVariablesText}
+              variables={playgroundVariables}
+              result={playgroundResult}
+              endpoint={endpoint}
+              onVariablesTextChange={onVariablesTextChange}
+              onVariableChange={onVariableChange}
+              onRun={onRun}
+            />
+          </>
+        ) : (
+          <div className="prompts-empty-area">
+            <EmptyState
+              message="Create a prompt to start editing and running it locally."
+              action={<Button variant="primary" onClick={onNewPrompt}>New prompt</Button>}
+            />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function WelcomeView({
+  status,
+  runtimeStatus,
+  onOpenDemoProject,
+  onOpenProject,
+  onCreateProject,
+  onPickFolder
+}: {
+  status: StudioStatus | null;
+  runtimeStatus: RuntimeStatus | null;
+  onOpenDemoProject: () => void;
+  onOpenProject: (projectRoot: string) => void;
+  onCreateProject: (input: { parentDirectory: string; projectName: string; projectId?: string }) => void;
+  onPickFolder: (input: { title: string; initialPath?: string | undefined }) => Promise<string | null>;
+}) {
+  const [openPath, setOpenPath] = useState("");
+  const [parentDirectory, setParentDirectory] = useState("");
+  const [projectName, setProjectName] = useState("My prompt project");
+  const [projectIdOverride, setProjectIdOverride] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const projectId = projectIdOverride.trim() || slugifyProjectName(projectName);
+  const projectRootPreview = parentDirectory && projectId
+    ? joinDisplayPath(parentDirectory, projectId)
+    : "Enter a project name to preview the project location.";
+
+  useEffect(() => {
+    if (status?.default_projects_directory && !parentDirectory) {
+      setParentDirectory(status.default_projects_directory);
+    }
+  }, [parentDirectory, status?.default_projects_directory]);
+
+  return (
+    <section className="screen welcome-screen">
       <header className="page-header">
         <div>
           <p className="eyebrow">Local-first prompt studio</p>
-          <h1>Create your first prompt project</h1>
-          <p>Most people should start by creating a project. Tembric keeps prompts in local files and creates the project folder for you.</p>
+          <h1>Tembric</h1>
+          <p>Local prompt studio for solo builders. Author prompts as files. Run them locally. Ship to prod with Docker.</p>
         </div>
       </header>
-      <div className="home-stack">
+      <div className="welcome-card-grid">
         <div className="panel home-panel home-panel-primary">
           <div className="panel-heading">
             <div>
-              <h2>Create project</h2>
-              <p className="muted">Choose where Tembric should store the project, then create it with one click.</p>
+              <h2>Try the demo</h2>
+              <p className="muted">Open a copied demo project with one structured prompt ready to run.</p>
             </div>
             <Badge tone="success">Recommended</Badge>
+          </div>
+          <Button variant="primary" onClick={onOpenDemoProject}>Open demo</Button>
+        </div>
+        <div className="panel home-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>New project</h2>
+              <p className="muted">Create a local project folder from a name.</p>
+            </div>
           </div>
           <div className="home-fields">
             <label>
               Project name
               <input value={projectName} onChange={(event) => setProjectName(event.target.value)} />
             </label>
-            <div className="folder-picker">
-              <div className="folder-picker-copy">
-                <span className="label">Store projects in</span>
-                <code>{parentDirectory || "Choose a folder"}</code>
-              </div>
-              <Button
-                onClick={async () => {
-                  const selectedPath = await onPickFolder({
-                    title: "Choose where Tembric should store projects",
-                    initialPath: parentDirectory || status?.default_projects_directory
-                  });
-
-                  if (selectedPath) {
-                    setParentDirectory(selectedPath);
-                  }
-                }}
-              >
-                Choose folder
-              </Button>
-            </div>
             <div className="home-preview">
-              <div className="kv">
-                <span>Project ID</span>
-                <code>{projectId || "Enter a project name"}</code>
-              </div>
               <div className="kv">
                 <span>Project folder</span>
                 <code>{projectRootPreview}</code>
               </div>
             </div>
-            <p className="muted small">Tembric creates a new folder named after the project ID inside the folder you choose.</p>
+            <details open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
+              <summary>Advanced</summary>
+              <div className="home-fields">
+                <label>
+                  Project ID
+                  <input value={projectIdOverride} placeholder={slugifyProjectName(projectName)} onChange={(event) => setProjectIdOverride(event.target.value)} />
+                </label>
+                <div className="folder-picker">
+                  <div className="folder-picker-copy">
+                    <span className="label">Store projects in</span>
+                    <code>{parentDirectory || "Choose a folder"}</code>
+                  </div>
+                  <Button
+                    onClick={async () => {
+                      const selectedPath = await onPickFolder({
+                        title: "Choose where Tembric should store projects",
+                        initialPath: parentDirectory || status?.default_projects_directory
+                      });
+
+                      if (selectedPath) {
+                        setParentDirectory(selectedPath);
+                      }
+                    }}
+                  >
+                    Choose folder
+                  </Button>
+                </div>
+              </div>
+            </details>
             <div className="button-row">
               <Button
                 variant="primary"
                 disabled={!parentDirectory || !projectId}
-                onClick={() => onCreateProject({ parentDirectory, projectName })}
+                onClick={() => onCreateProject({ parentDirectory, projectName, projectId })}
               >
                 Create project
               </Button>
@@ -1080,13 +1422,14 @@ function HomeView({
             </div>
             <div className="button-row">
               <Button disabled={!openPath} onClick={() => onOpenProject(openPath)}>Open project</Button>
-              {status?.starter_project_root && (
-                <Button onClick={() => onOpenProject(status.starter_project_root)}>Open starter project</Button>
-              )}
             </div>
           </div>
         </div>
       </div>
+      <ProviderKeysStrip
+        keys={runtimeStatus?.provider_keys ?? []}
+        envFilePath={runtimeStatus?.env_file_path ?? status?.env_file_path}
+      />
     </section>
   );
 }
@@ -1107,7 +1450,7 @@ function ProjectViewScreen({
       <header className="page-header">
         <div>
           <p className="eyebrow">Project workspace</p>
-          <h1>{project?.config.project_name ?? "No project open"}</h1>
+          <h1>{project?.config.project_name ?? "Open or create a project"}</h1>
           <p>{project?.root_path ?? "Open or create a project to start authoring prompts."}</p>
         </div>
         <Button variant="primary" onClick={onNewPrompt}>New prompt</Button>
@@ -1218,19 +1561,23 @@ function VersionsView({
 function SettingsView({
   project,
   runtimeStatus,
+  status,
   onRefresh
 }: {
   project: ProjectView | null;
   runtimeStatus: RuntimeStatus | null;
+  status: StudioStatus | null;
   onRefresh: () => void;
 }) {
+  const envFilePath = runtimeStatus?.env_file_path ?? status?.env_file_path;
+
   return (
     <section className="screen">
       <header className="page-header">
         <div>
           <p className="eyebrow">Settings</p>
-          <h1>Local configuration</h1>
-          <p>Provider keys stay in environment variables for this slice. The studio only shows status.</p>
+          <h1>Project settings</h1>
+          <p>Project metadata and provider key audit for the local runtime.</p>
         </div>
         <Button onClick={onRefresh}>Refresh</Button>
       </header>
@@ -1239,17 +1586,28 @@ function SettingsView({
           <h2>Project</h2>
           <div className="kv"><span>Name</span><strong>{project?.config.project_name ?? "No project"}</strong></div>
           <div className="kv"><span>ID</span><code>{project?.config.project_id ?? "none"}</code></div>
+          <div className="kv"><span>Root path</span><code>{project?.root_path ?? "none"}</code></div>
+          <div className="kv"><span>Default runtime URL</span><code>{runtimeStatus?.runtime_url ?? status?.runtime_url ?? "Unknown"}</code></div>
           <div className="kv"><span>Deployed runtime</span><code>{project?.config.remote_runtime_url ?? "Not set"}</code></div>
         </div>
         <div className="panel">
           <h2>Provider keys</h2>
           {runtimeStatus?.provider_keys.map((key) => (
-            <div className="kv" key={key.env_var}>
-              <span>{key.provider}</span>
-              <span>
-                <code>{key.env_var}</code>{" "}
-                {key.configured ? <Badge tone="success">Configured</Badge> : <Badge tone="warning">Missing</Badge>}
-              </span>
+            <div className="provider-setting-row" key={key.env_var}>
+              <div className="kv">
+                <span>{key.provider}</span>
+                <span>
+                  <code>{key.env_var}</code>{" "}
+                  {key.configured ? <Badge tone="success">Configured</Badge> : <Badge tone="warning">Missing</Badge>}
+                </span>
+              </div>
+              <details>
+                <summary>How to set</summary>
+                <div className="provider-how-to">
+                  <code>{key.env_var}=your-key-here</code>
+                  {envFilePath && <code>{envFilePath}</code>}
+                </div>
+              </details>
             </div>
           )) ?? <p className="muted">Runtime status has not been loaded.</p>}
         </div>

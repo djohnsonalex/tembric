@@ -8,7 +8,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Last Updated
 
-2026-04-28
+2026-04-30
 
 ## Current Implementation Status
 
@@ -31,6 +31,8 @@ Implemented:
 - `examples/starter-project` with:
   - `summarize-feedback` text-output prompt
   - `classify-ticket` structured-output prompt
+- `examples/demo-project` with:
+  - `tag-feedback` structured-output prompt for first-run studio demo use
 - root Docker runtime packaging for the deployable runtime
 - generic self-hosting and app-integration docs
 - optional runtime-wide bearer-token protection for public prompt execution
@@ -89,21 +91,27 @@ Studio-server behavior currently implemented:
 
 Studio UI behavior currently implemented:
 
-- project home with create-first onboarding, auto-generated project IDs, and native folder picking for create/open
-- project workspace with prompt list
-- prompt editor for metadata, system prompt, user template, schemas, and model config
-- playground with schema-derived variable inputs and raw JSON fallback
-- versions view with load, publish, rollback, local-production, and remote-active release badges
-- release/runtime view with local endpoint snippet, deployed runtime URL, deploy token entry, deploy action, runtime status check, active bundle summary, and a release-state table across latest saved, published locally, and deployed runtime versions
-- context rail release summary for the selected prompt
-- settings view with project and provider-key status
-- clearer deployed-runtime language in the release/runtime UI, with user-facing status labels for live, deploy-needed, unpublished-version, not-deployed, runtime-not-checked, runtime-serving-another-project, and deployed-version-not-found-locally states
+- Welcome screen with Try the demo, New project, Open existing, and compact provider-key status
+- project switcher with create/open actions and the last five recent projects stored in local browser state
+- Prompts screen with prompt list, metadata, model config, system prompt, user template, variable builder, output schema disclosure, versions, and playground in one workspace
+- playground with schema-derived variable inputs, raw JSON fallback, output, usage, latency, and prompt endpoint copy affordance
+- version actions with load, publish, rollback, local-production, and remote-active release badges
+- Deploy screen with Local runtime and Remote runtime cards, local endpoint snippet, deployed runtime URL, deploy token entry, deploy action, runtime status check, and active bundle summary
+- settings view with project metadata and provider-key audit
+- compact Saved / Live (local) / Deployed release chips in prompt rows and the prompt header
 - dirty-state protection for prompt draft edits when switching prompts, opening/creating projects, loading saved versions, publishing saved versions, deploying, or closing/reloading the browser tab
-- workflow-critical studio UI component boundaries for shared primitives, release status labeling, the release/runtime screen, the editor screen, the playground screen, and the context rail
+- refined V1 studio shell with:
+  - Welcome screen for no-project state
+  - project switcher with recent projects stored in browser local state
+  - merged Prompts screen with prompt list, editor, and playground in one workspace
+  - compact Saved / Live (local) / Deployed release chips in prompt rows and the prompt header
+  - Deploy screen reduced to Local runtime and Remote runtime cards
+  - provider-key audit and missing-key `.env` guidance without storing provider keys
 - simple variable builder for common string, number, integer, and boolean variables, with raw JSON Schema available for advanced schemas
 - template-variable detection for `{{variable_name}}` tokens, with explicit add/remove actions for missing or unused simple variables
 - remembered deploy-token support for deployed runtime actions, stored locally on the device and never in project files or runtime bundles
 - persisted last-known deployed-runtime status in local browser state, keyed by project and deployed runtime URL, so last checked/deployed state survives studio restarts without dirtying project files
+- right-hand context rail removed from the V1 studio shell
 
 ## Verification Status
 
@@ -142,6 +150,17 @@ Also verified for the variable-builder and remembered deploy-token slice:
 - `pnpm --filter @tembric/studio-server run test`
 - `pnpm --filter @tembric/studio run build`
 - `pnpm --filter @tembric/studio-server run build`
+
+Also verified for the 2026-04-30 studio UX refinement:
+
+- `pnpm --filter @tembric/studio-server run typecheck`
+- `pnpm --filter @tembric/studio run typecheck`
+- `pnpm --filter @tembric/studio-server run test`
+- `pnpm --filter @tembric/studio run build`
+- `pnpm typecheck`
+- `pnpm test`
+- `pnpm build`
+- starter fixture newline check confirmed `summarize-feedback` and `classify-ticket` decode `user_template` with real line breaks
 
 Also verified for the direct provider adapter slice:
 
@@ -213,7 +232,7 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 
 ## Current Limitations
 
-- studio UI is partially componentized around the release/runtime workflow and editor/playground screens, but versions and project-home screens still live in the main app file
+- studio UI now uses a merged Prompts screen, but `apps/studio/src/ui/App.tsx` remains large and should be split further once the UX stabilizes
 - prompt drafts are browser/local request state only and are not persisted until saved as versions
 - simple prompt variables use the variable builder; complex schemas still use raw JSON Schema editing
 - no prompt folders or nested organization yet
@@ -235,7 +254,7 @@ The strongest next tasks are:
    Use `pnpm smoke:providers` with real `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and `XAI_API_KEY` before claiming support for Anthropic, Google, and xAI in public-facing docs or release notes.
 
 2. Continue studio editor UX polish.
-   The editor now has a simple variable builder, template-variable checks, extracted editor/playground screens, remembered deploy-token support, and persisted last-known runtime status. Next polish should focus on validation clarity, output-schema editing only if needed, and extracting the remaining versions/project-home screens if the main app file becomes difficult to work in.
+   The editor now has a simple variable builder, template-variable checks, a merged playground pane, remembered deploy-token support, and persisted last-known runtime status. Next polish should focus on validation clarity and extracting the larger Prompts and Welcome surfaces from `App.tsx` once the UX stabilizes.
 
 3. Finish V1 release-path documentation and verification.
    The docs should keep the Docker-first self-hosting path host-neutral, cover the full create -> test -> publish -> deploy -> execute -> rollback flow, and use raw HTTP integration examples. Host-specific guides, a JavaScript SDK, Supabase Edge Function snippets, and Swift snippets are outside the V1 target.

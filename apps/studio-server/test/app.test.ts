@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -472,6 +473,51 @@ describe("studio server app", () => {
       expect(response.json()).toEqual({
         selected_path: initialRoot
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("copies and opens the demo project without mutating the source fixture", async () => {
+    const runtimeFetch = createRuntimeFetch();
+    const defaultProjectsDirectory = await mkdtemp(path.join(tmpdir(), "tembric-demo-target-"));
+    const demoProjectPath = fileURLToPath(new URL("../../../examples/demo-project", import.meta.url));
+    tempRoots.push(defaultProjectsDirectory);
+
+    const app = createApp({
+      state: createStudioServerState(),
+      fetchImplementation: runtimeFetch.fetchImplementation,
+      defaultProjectsDirectory,
+      demoProjectPath
+    });
+
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/projects/open-demo"
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        project: {
+          root_path: path.join(defaultProjectsDirectory, "tembric-demo"),
+          config: {
+            project_name: "Tembric Demo",
+            project_id: "tembric-demo"
+          },
+          prompts: [
+            {
+              slug: "tag-feedback",
+              published_version: 1
+            }
+          ]
+        },
+        runtime_sync: {
+          ok: true
+        }
+      });
+      expect(response.json().project.root_path).not.toBe(demoProjectPath);
+      expect(runtimeFetch.getSyncedProjectRoot()).toBe(path.join(defaultProjectsDirectory, "tembric-demo"));
     } finally {
       await app.close();
     }

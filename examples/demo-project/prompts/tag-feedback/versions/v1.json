@@ -1,0 +1,43 @@
+{
+  "id": "tag-feedback@v1",
+  "slug": "tag-feedback",
+  "version": 1,
+  "name": "Tag feedback",
+  "system_prompt": "You classify short product feedback for a builder reviewing user comments.",
+  "user_template": "Classify this feedback:\n\n{{feedback_text}}",
+  "variables_schema": {
+    "type": "object",
+    "properties": {
+      "feedback_text": {
+        "type": "string",
+        "examples": [
+          "The onboarding flow is fast, but I could not find where to set my API key."
+        ]
+      }
+    },
+    "required": ["feedback_text"]
+  },
+  "model_config": {
+    "target": {
+      "kind": "direct",
+      "provider": "openai"
+    },
+    "model": "gpt-5-mini",
+    "max_tokens": 2000
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "category": {
+        "type": "string",
+        "enum": ["onboarding", "pricing", "bug", "feature", "other"]
+      },
+      "sentiment": {
+        "type": "string",
+        "enum": ["positive", "neutral", "negative", "mixed"]
+      }
+    },
+    "required": ["category", "sentiment"],
+    "additionalProperties": false
+  }
+}

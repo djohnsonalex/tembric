@@ -4,7 +4,7 @@
   "version": 1,
   "name": "Classify ticket",
   "system_prompt": "You are an operations analyst who classifies support tickets.",
-  "user_template": "Classify the following ticket:\\n\\n{{ticket_text}}",
+  "user_template": "Classify the following ticket:\n\n{{ticket_text}}",
   "variables_schema": {
     "type": "object",
     "properties": {

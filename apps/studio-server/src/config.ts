@@ -19,15 +19,29 @@ export interface StudioServerState {
 export interface StudioServerOptions {
   runtimeBaseUrl: string;
   starterProjectPath: string;
+  demoProjectPath: string;
   defaultProjectsDirectory: string;
+  repoEnvPath: string;
   state: StudioServerState;
   fetchImplementation: typeof fetch;
   directoryPickerImplementation: DirectoryPickerImplementation;
   deployCredentialStore: DeployCredentialStore;
 }
 
+export function resolveRepoRootPath(): string {
+  return fileURLToPath(new URL("../../../", import.meta.url));
+}
+
 export function resolveDefaultStarterProjectPath(): string {
   return fileURLToPath(new URL("../../../examples/starter-project", import.meta.url));
+}
+
+export function resolveDefaultDemoProjectPath(): string {
+  return fileURLToPath(new URL("../../../examples/demo-project", import.meta.url));
+}
+
+export function resolveDefaultRepoEnvPath(): string {
+  return path.join(resolveRepoRootPath(), ".env");
 }
 
 export function createStudioServerState(initialProjectRoot?: string): StudioServerState {
@@ -45,11 +59,14 @@ export function createStudioServerState(initialProjectRoot?: string): StudioServ
 
 export function createDefaultStudioServerOptions(): StudioServerOptions {
   const starterProjectPath = resolveDefaultStarterProjectPath();
+  const demoProjectPath = resolveDefaultDemoProjectPath();
 
   return {
     runtimeBaseUrl: process.env.TEMBRIC_RUNTIME_URL ?? "http://127.0.0.1:3000",
     starterProjectPath,
+    demoProjectPath,
     defaultProjectsDirectory: process.env.TEMBRIC_PROJECTS_DIRECTORY ?? resolveDefaultProjectsDirectory(),
+    repoEnvPath: resolveDefaultRepoEnvPath(),
     state: createStudioServerState(process.env.TEMBRIC_PROJECT_PATH),
     fetchImplementation: fetch,
     directoryPickerImplementation: pickDirectory,
