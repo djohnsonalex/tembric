@@ -8,7 +8,7 @@ Do not use this file for durable architecture rationale. That belongs in `docs/d
 
 ## Last Updated
 
-2026-04-30
+2026-05-01
 
 ## Current Implementation Status
 
@@ -173,6 +173,16 @@ Also verified for the direct provider adapter slice:
 
 An optional live smoke script now exists at `pnpm smoke:providers`. It builds `@tembric/providers`, skips providers without configured API keys, and runs one text and one structured-output request for each configured provider. Live smokes should be run with real `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and `XAI_API_KEY` before public support claims are made.
 
+Also verified for the direct-provider live smoke path on 2026-05-01:
+
+- `pnpm smoke:providers`
+- OpenAI text and structured output with `gpt-4.1-mini`
+- Anthropic text and structured output with `claude-sonnet-4-6`
+- Google text and structured output with `gemini-2.5-flash`
+- xAI text and structured output with `grok-4`
+
+The Anthropic smoke default is now `claude-sonnet-4-6`. The previous `claude-sonnet-4-20250514` default returned `404 not_found_error` for the locally configured Anthropic key. The model remains overrideable with `ANTHROPIC_SMOKE_MODEL`.
+
 Also verified for the self-host runtime slice:
 
 - `pnpm --filter @tembric/runtime run typecheck`
@@ -236,7 +246,7 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 - prompt drafts are browser/local request state only and are not persisted until saved as versions
 - simple prompt variables use the variable builder; complex schemas still use raw JSON Schema editing
 - no prompt folders or nested organization yet
-- Anthropic, Google, and xAI adapters have mocked unit coverage but still need live smoke verification with real provider keys before public support claims
+- direct provider support was live-smoke verified with configured keys on 2026-05-01, but provider model availability can change; rerun `pnpm smoke:providers` before release/support claims
 - runtime loads local project files from disk per request when running in local project mode
 - deployed runtime bundles are persisted and hot-loaded
 - Docker runtime packaging has been verified locally with Docker Desktop
@@ -250,14 +260,14 @@ The live smoke path completed successfully against the real OpenAI API. After ti
 
 The strongest next tasks are:
 
-1. Run live direct-provider smoke verification.
-   Use `pnpm smoke:providers` with real `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, and `XAI_API_KEY` before claiming support for Anthropic, Google, and xAI in public-facing docs or release notes.
-
-2. Continue studio editor UX polish.
+1. Continue studio editor UX polish.
    The editor now has a simple variable builder, template-variable checks, a merged playground pane, remembered deploy-token support, and persisted last-known runtime status. Next polish should focus on validation clarity and extracting the larger Prompts and Welcome surfaces from `App.tsx` once the UX stabilizes.
 
-3. Finish V1 release-path documentation and verification.
+2. Finish V1 release-path documentation and verification.
    The docs should keep the Docker-first self-hosting path host-neutral, cover the full create -> test -> publish -> deploy -> execute -> rollback flow, and use raw HTTP integration examples. Host-specific guides, a JavaScript SDK, Supabase Edge Function snippets, and Swift snippets are outside the V1 target.
+
+3. Keep direct provider model defaults current.
+   Provider model availability changes independently of Tembric. Re-run `pnpm smoke:providers` before public release notes or docs changes that mention provider support, and prefer updating smoke defaults to currently available model IDs while keeping env-var overrides.
 
 4. Expand release labels beyond the default production label only when needed.
    The current release-control surface compares latest saved, local production, and remote active production state. Broader label workflows should wait until a concrete V1 use case needs them.

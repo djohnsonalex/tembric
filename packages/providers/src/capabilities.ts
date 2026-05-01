@@ -67,7 +67,7 @@ const capabilityProfiles: CapabilityProfile[] = [
   },
   {
     provider: "anthropic",
-    match: { prefix: "claude-haiku-4.5" },
+    match: { prefix: "claude-haiku-4-5" },
     systemInstruction: "native",
     temperature: "native",
     maxOutputTokens: "native",

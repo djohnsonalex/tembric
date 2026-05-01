@@ -15,7 +15,7 @@ const providers = [
   {
     name: "anthropic",
     keyEnv: "ANTHROPIC_API_KEY",
-    model: process.env.ANTHROPIC_SMOKE_MODEL ?? "claude-sonnet-4-20250514",
+    model: process.env.ANTHROPIC_SMOKE_MODEL ?? "claude-sonnet-4-6",
     adapter: () => new AnthropicAdapter()
   },
   {

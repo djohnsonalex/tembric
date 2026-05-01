@@ -16,7 +16,7 @@ export type ModelConfigPatch = Omit<Partial<PromptDraft["model_config"]>, "tempe
 
 const providerModelSuggestions: Record<ProviderName, string[]> = {
   openai: ["gpt-5-mini", "gpt-5", "gpt-4.1-mini"],
-  anthropic: ["claude-sonnet-4", "claude-haiku-4.5"],
+  anthropic: ["claude-sonnet-4-6", "claude-haiku-4-5-20251001"],
   google: ["gemini-2.5-flash", "gemini-2.5-pro"],
   xai: ["grok-4"]
 };

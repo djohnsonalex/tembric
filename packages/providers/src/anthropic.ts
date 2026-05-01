@@ -169,8 +169,9 @@ export class AnthropicAdapter implements ProviderAdapter {
     const responseBody = (await response.json()) as AnthropicMessageBody;
 
     if (!response.ok) {
-      const message =
-        responseBody.error?.message ?? `Anthropic request failed with status ${response.status}.`;
+      const errorType = responseBody.error?.type ? ` (${responseBody.error.type})` : "";
+      const errorMessage = responseBody.error?.message ? `: ${responseBody.error.message}` : ".";
+      const message = `Anthropic request failed with status ${response.status}${errorType}${errorMessage}`;
       throw new ProviderRequestError(message);
     }
 

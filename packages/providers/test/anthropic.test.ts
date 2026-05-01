@@ -15,7 +15,7 @@ describe("AnthropicAdapter", () => {
 
         return new Response(
           JSON.stringify({
-            model: "claude-sonnet-4-20250514",
+            model: "claude-sonnet-4-6",
             stop_reason: "end_turn",
             content: [
               {
@@ -42,7 +42,7 @@ describe("AnthropicAdapter", () => {
       promptSlug: "summarize-feedback",
       systemPrompt: "You are a concise product analyst.",
       userPrompt: "Summarize the feedback.",
-      model: "claude-sonnet-4-20250514",
+      model: "claude-sonnet-4-6",
       maxTokens: 400,
       temperature: 0.4,
       responseFormat: {
@@ -53,7 +53,7 @@ describe("AnthropicAdapter", () => {
     expect(capturedHeaders?.get("x-api-key")).toBe("test-key");
     expect(capturedHeaders?.get("anthropic-version")).toBe("2023-06-01");
     expect(capturedRequestBody).toMatchObject({
-      model: "claude-sonnet-4-20250514",
+      model: "claude-sonnet-4-6",
       max_tokens: 400,
       system: "You are a concise product analyst.",
       temperature: 0.4,
@@ -85,7 +85,7 @@ describe("AnthropicAdapter", () => {
 
         return new Response(
           JSON.stringify({
-            model: "claude-sonnet-4-20250514",
+            model: "claude-sonnet-4-6",
             stop_reason: "tool_use",
             content: [
               {
@@ -126,7 +126,7 @@ describe("AnthropicAdapter", () => {
       promptSlug: "classify-ticket",
       systemPrompt: "You classify tickets.",
       userPrompt: "Classify this ticket.",
-      model: "claude-sonnet-4-20250514",
+      model: "claude-sonnet-4-6",
       responseFormat: {
         type: "json_schema",
         schema
@@ -177,11 +177,47 @@ describe("AnthropicAdapter", () => {
         promptSlug: "summarize-feedback",
         systemPrompt: "You are a concise product analyst.",
         userPrompt: "Summarize the feedback.",
-        model: "claude-sonnet-4-20250514",
+        model: "claude-sonnet-4-6",
         responseFormat: {
           type: "text"
         }
       })
     ).rejects.toThrow("Anthropic response was truncated because it reached max_tokens.");
+  });
+
+  it("includes status and Anthropic error type for failed requests", async () => {
+    const adapter = new AnthropicAdapter({
+      apiKey: "test-key",
+      fetchImplementation: async () =>
+        new Response(
+          JSON.stringify({
+            type: "error",
+            error: {
+              type: "not_found_error",
+              message: "model: claude-sonnet-4-20250514"
+            }
+          }),
+          {
+            status: 404,
+            headers: {
+              "Content-Type": "application/json"
+            }
+          }
+        )
+    });
+
+    await expect(
+      adapter.execute({
+        promptSlug: "summarize-feedback",
+        systemPrompt: "You are a concise product analyst.",
+        userPrompt: "Summarize the feedback.",
+        model: "claude-sonnet-4-20250514",
+        responseFormat: {
+          type: "text"
+        }
+      })
+    ).rejects.toThrow(
+      "Anthropic request failed with status 404 (not_found_error): model: claude-sonnet-4-20250514"
+    );
   });
 });

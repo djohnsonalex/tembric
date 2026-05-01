@@ -152,6 +152,48 @@ describe("resolveExecutionPlan", () => {
     });
   });
 
+  it("recognizes current Anthropic Haiku 4.5 model ids for structured output", () => {
+    const outputSchema = {
+      type: "object",
+      properties: {
+        category: {
+          type: "string",
+          minLength: 2
+        }
+      },
+      required: ["category"],
+      additionalProperties: false
+    } satisfies Record<string, unknown>;
+
+    const result = resolveExecutionPlan(
+      createPlanInput({
+        provider: "anthropic",
+        model: "claude-haiku-4-5-20251001",
+        outputSchema
+      })
+    );
+
+    expect(result.ok).toBe(true);
+
+    if (!result.ok || result.plan.request.responseFormat.type !== "json_schema") {
+      throw new Error("Expected a JSON schema execution plan.");
+    }
+
+    expect(result.issues).toEqual([]);
+    expect(result.plan.outputMode).toBe("native_json_schema");
+    expect(result.plan.request.responseFormat.schema).toMatchObject({
+      properties: {
+        category: {
+          type: "string"
+        }
+      }
+    });
+    expect(
+      (result.plan.request.responseFormat.schema.properties as Record<string, Record<string, unknown>>).category
+        ?.minLength
+    ).toBeUndefined();
+  });
+
   it("adds Gemini property ordering without mutating the canonical schema", () => {
     const outputSchema = {
       type: "object",
