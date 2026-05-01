@@ -2,6 +2,10 @@
 
 Tembric is a lightweight prompt control layer for builders shipping AI features.
 
+![Prompts tab — author and test prompts with variables and a live playground](docs/screenshots/studio-prompts.png)
+
+![Deploy tab — promote a bundle from local to a Docker-hosted remote runtime](docs/screenshots/studio-deploy.png)
+
 It helps small teams record, test, promote, and execute prompts without adopting an LLMOps platform, gateway business, observability suite, or workflow automation tool.
 
 It starts local: prompts live in portable project files, use direct provider keys, can be tested through a real runtime, and can be promoted to a lightweight self-hosted runtime when ready. The source material remains in `docs/`, and implementation stays centered on local project files plus one clean app-facing execution endpoint.
@@ -83,15 +87,11 @@ To run the initial studio workflow locally:
 
 The studio UI proxies `/api` requests to `apps/studio-server`, and studio-server proxies playground runs to `apps/runtime`.
 
-![Prompts tab — author and test prompts with variables and a live playground](docs/screenshots/studio-prompts.png)
-
 ## Self-Hosted Runtime Path
 
 The deployable runtime is Docker-first for V1. See [Self-Hosting The Runtime](docs/self-hosting.md) for the generic Docker path, required env vars, bundle persistence model, and deploy-token behavior.
 
 Apps call the runtime through the stable prompt execution endpoint. See [App Integration](docs/app-integration.md) for `curl`, JavaScript/TypeScript `fetch`, and Python examples.
-
-![Deploy tab — promote a bundle from local to a Docker-hosted remote runtime](docs/screenshots/studio-deploy.png)
 
 ## Current Implementation Direction
 
