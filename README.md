@@ -83,11 +83,15 @@ To run the initial studio workflow locally:
 
 The studio UI proxies `/api` requests to `apps/studio-server`, and studio-server proxies playground runs to `apps/runtime`.
 
+![Prompts tab — author and test prompts with variables and a live playground](docs/screenshots/studio-prompts.png)
+
 ## Self-Hosted Runtime Path
 
 The deployable runtime is Docker-first for V1. See [Self-Hosting The Runtime](docs/self-hosting.md) for the generic Docker path, required env vars, bundle persistence model, and deploy-token behavior.
 
 Apps call the runtime through the stable prompt execution endpoint. See [App Integration](docs/app-integration.md) for `curl`, JavaScript/TypeScript `fetch`, and Python examples.
+
+![Deploy tab — promote a bundle from local to a Docker-hosted remote runtime](docs/screenshots/studio-deploy.png)
 
 ## Current Implementation Direction
 
